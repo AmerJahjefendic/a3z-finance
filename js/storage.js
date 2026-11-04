@@ -74,7 +74,8 @@ function normalizeShoppingItem(item) {
         status: item.status === "purchased" ? "purchased" : "planned",
         createdAt: item.createdAt || new Date().toISOString(),
         purchasedAt: typeof item.purchasedAt === "string" ? item.purchasedAt : null,
-        convertedExpenseId: item.convertedExpenseId ?? null
+        convertedExpenseId: item.convertedExpenseId ?? null,
+        unitPrice: typeof item.unitPrice === "number" && Number.isFinite(item.unitPrice) && item.unitPrice >= 0 ? item.unitPrice : null
     };
 }
 

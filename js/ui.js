@@ -186,6 +186,16 @@ export function renderTransactionList() {
             const btn = e.target.closest("button");
             if (!btn || !btn.dataset.id) return;
 
+            const linkedShoppingItem = (window.a3zFindShoppingItemForExpense?.(btn.dataset.id)) || null;
+            if (linkedShoppingItem) {
+                if (btn.classList.contains("editBtn")) {
+                    window.dispatchEvent(new CustomEvent("a3z:editShoppingExpense", { detail: { itemId: linkedShoppingItem.id } }));
+                } else if (btn.classList.contains("delBtn")) {
+                    alert("Ovaj trošak je povezan s listom za kupovinu. Za poništavanje troška otvorite stavku na listi, uklonite cijenu ili je vratite u Planirano.");
+                }
+                return;
+            }
+
             if (btn.classList.contains("editBtn")) {
                 editTransaction(btn.dataset.id);
                 const transactionPopup = document.getElementById("transactionFormPopup");

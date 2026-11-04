@@ -1,4 +1,4 @@
-const CACHE_NAME = "a3z-finance-v3";
+﻿const CACHE_NAME = "a3z-finance-shopping-v6";
 const APP_SHELL = [
 	"./",
 	"./index.html",
@@ -81,3 +81,4 @@ self.addEventListener("fetch", event => {
 		})
 	);
 });
+

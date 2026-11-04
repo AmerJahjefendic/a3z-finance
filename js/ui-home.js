@@ -120,6 +120,76 @@ function setTransactionPopupTab(tabName) {
 
 window.a3zSetTransactionPopupTab = setTransactionPopupTab;
 
+// Jedinična cijena je opciona. Količina je slobodan tekst (npr. "4 ploče").
+function shoppingQuantityNumber(value) {
+    if (!String(value || "").trim()) return 1;
+    const match = String(value).trim().match(/^(\d+(?:[.,]\d+)?)(?=\s|[a-zA-ZčćžšđČĆŽŠĐ]|$)/);
+    if (!match) return null;
+    const n = Number(match[1].replace(",", "."));
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function shoppingUnitPrice(value) {
+    const raw = String(value ?? "").trim();
+    if (!raw) return null;
+    if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw)) return NaN;
+    const n = Number(raw.replace(",", "."));
+    return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+function syncShoppingExpense(item) {
+    const existing = item.convertedExpenseId
+        ? data.transactions.find(tx => String(tx.id) === String(item.convertedExpenseId) && !tx.deleted)
+        : null;
+    const shouldHaveExpense = item.status === "purchased" && item.unitPrice != null;
+    let amount = null;
+    if (shouldHaveExpense) {
+        const qty = shoppingQuantityNumber(item.quantity);
+        if (qty == null) {
+            alert("Za automatski trošak količina mora početi brojem (npr. 4 ploče). Ispravite količinu ili ostavite cijenu praznu.");
+            return false;
+        }
+        amount = normalizeMoney(qty * item.unitPrice);
+    }
+
+    // Isti princip historije kao kod ručnog uređivanja transakcija:
+    // stara verzija ostaje arhivirana, a nova dobija novi ID.
+    if (!shouldHaveExpense || amount <= 0) {
+        if (existing && existing.source === "shopping-list") {
+            existing.deleted = true;
+            existing.edited = true;
+        }
+        item.convertedExpenseId = null;
+        return true;
+    }
+
+    const next = {
+        projectId: item.projectId,
+        type: "Trosak",
+        cat: "Materijal",
+        who: "Firma",
+        deleted: false,
+        source: "shopping-list",
+        date: (item.purchasedAt || new Date().toISOString()).slice(0, 10),
+        desc: `${item.name} (${item.quantity || "1 kom"} × ${item.unitPrice.toFixed(2)} KM)`,
+        amount
+    };
+    if (existing && existing.source === "shopping-list" &&
+        existing.projectId === next.projectId && existing.date === next.date &&
+        existing.desc === next.desc && Number(existing.amount) === next.amount &&
+        existing.cat === next.cat && existing.who === next.who) return true;
+
+    if (existing && existing.source === "shopping-list") {
+        existing.deleted = true;
+        existing.edited = true;
+    }
+    const expense = { ...next, id: createId() };
+    if (existing && existing.source === "shopping-list") expense.editedFrom = existing.id;
+    data.transactions.push(expense);
+    item.convertedExpenseId = expense.id;
+    return true;
+}
+
 function getActiveProjectShoppingItems() {
     return (data.shoppingList || [])
         .filter(item => item.projectId === data.activeProjectId)
@@ -143,6 +213,7 @@ function resetShoppingItemForm() {
     const quantityEl = document.getElementById("shoppingItemQuantity");
     const dimensionsEl = document.getElementById("shoppingItemDimensions");
     const noteEl = document.getElementById("shoppingItemNote");
+    const priceEl = document.getElementById("shoppingItemUnitPrice");
     const submitEl = document.getElementById("saveShoppingItemBtn");
     const titleEl = document.getElementById("shoppingFormTitle");
 
@@ -151,6 +222,7 @@ function resetShoppingItemForm() {
     if (quantityEl) quantityEl.value = "";
     if (dimensionsEl) dimensionsEl.value = "";
     if (noteEl) noteEl.value = "";
+    if (priceEl) priceEl.value = "";
     if (submitEl) submitEl.textContent = "Dodaj stavku";
     if (titleEl) titleEl.textContent = "Dodaj stavku";
 }
@@ -161,6 +233,7 @@ function fillShoppingItemForm(item) {
     const quantityEl = document.getElementById("shoppingItemQuantity");
     const dimensionsEl = document.getElementById("shoppingItemDimensions");
     const noteEl = document.getElementById("shoppingItemNote");
+    const priceEl = document.getElementById("shoppingItemUnitPrice");
     const submitEl = document.getElementById("saveShoppingItemBtn");
     const titleEl = document.getElementById("shoppingFormTitle");
 
@@ -169,6 +242,7 @@ function fillShoppingItemForm(item) {
     if (quantityEl) quantityEl.value = item.quantity || "";
     if (dimensionsEl) dimensionsEl.value = item.dimensions || "";
     if (noteEl) noteEl.value = item.note || "";
+    if (priceEl) priceEl.value = item.unitPrice == null ? "" : item.unitPrice;
     if (submitEl) submitEl.textContent = "Spremi stavku";
     if (titleEl) titleEl.textContent = "Uredi stavku";
 }
@@ -234,6 +308,20 @@ function renderShoppingListSection() {
             </div>
         </div>
 
+        <div id="shoppingPurchasePopup" class="shopping-popup-backdrop" style="display:none;">
+            <div class="shopping-popup-card" role="dialog" aria-modal="true" aria-label="Potvrda kupovine">
+                <div class="shopping-popup-head"><h3>Označi kao kupljeno</h3>
+                    <button type="button" id="closeShoppingPurchaseBtn" class="shopping-close-btn" aria-label="Zatvori">×</button></div>
+                <p id="shoppingPurchaseItemLabel"></p>
+                <label for="shoppingPurchasePrice">Cijena po komadu (KM) — opciono</label>
+                <input type="text" inputmode="decimal" id="shoppingPurchasePrice" placeholder="Može ostati prazno">
+                <p id="shoppingPurchaseTotal" aria-live="polite"></p>
+                <div class="shopping-form-actions">
+                    <button type="button" id="confirmShoppingPurchaseBtn">Potvrdi kupovinu</button>
+                    <button type="button" id="cancelShoppingPurchaseBtn" class="secondaryBtn">Odustani</button>
+                </div>
+            </div>
+        </div>
         <div id="shoppingFormPopup" class="shopping-popup-backdrop" style="display:none;">
             <div class="shopping-popup-card" role="dialog" aria-modal="true" aria-label="Dodaj stavku za kupovinu">
                 <div class="shopping-popup-head">
@@ -252,6 +340,11 @@ function renderShoppingListSection() {
                     <div>
                         <label>Količina</label>
                         <input type="text" id="shoppingItemQuantity" placeholder="npr. 4 ploče / 12m2">
+                    </div>
+
+                    <div>
+                        <label>Cijena po komadu (KM) — opciono</label>
+                        <input type="text" inputmode="decimal" id="shoppingItemUnitPrice" placeholder="npr. 1,80">
                     </div>
 
                     <div>
@@ -280,6 +373,55 @@ function renderShoppingListSection() {
     const listPopup = document.getElementById("shoppingListPopup");
     const formPopup = document.getElementById("shoppingFormPopup");
     const filterEl = document.getElementById("shoppingFilterInput");
+    const purchasePopup = document.getElementById("shoppingPurchasePopup");
+    const purchasePrice = document.getElementById("shoppingPurchasePrice");
+    let pendingPurchaseId = null;
+    function closePurchasePopup() {
+        pendingPurchaseId = null;
+        if (purchasePopup) purchasePopup.style.display = "none";
+    }
+    function openPurchasePopup(item) {
+        pendingPurchaseId = item.id;
+        document.getElementById("shoppingPurchaseItemLabel").textContent = `${item.name} — ${item.quantity || "1 kom"}`;
+        purchasePrice.value = item.unitPrice == null ? "" : String(item.unitPrice).replace(".", ",");
+        purchasePrice.classList.remove("invalid");
+        purchasePopup.style.display = "flex";
+        updatePurchaseTotal();
+        purchasePrice.focus();
+    }
+    function updatePurchaseTotal() {
+        const item = (data.shoppingList || []).find(x => String(x.id) === String(pendingPurchaseId));
+        const price = shoppingUnitPrice(purchasePrice.value);
+        const qty = item ? shoppingQuantityNumber(item.quantity) : null;
+        const label = document.getElementById("shoppingPurchaseTotal");
+        label.textContent = price == null ? "Bez cijene: trošak se neće knjižiti." :
+            Number.isNaN(price) ? "Unesite ispravnu cijenu." :
+            qty == null ? "Za obračun količina mora počinjati brojem." :
+            `Ukupan trošak: ${normalizeMoney(price * qty).toFixed(2)} KM`;
+    }
+    purchasePrice?.addEventListener("input", updatePurchaseTotal);
+    document.getElementById("closeShoppingPurchaseBtn")?.addEventListener("click", closePurchasePopup);
+    document.getElementById("cancelShoppingPurchaseBtn")?.addEventListener("click", closePurchasePopup);
+    purchasePopup?.addEventListener("click", e => { if (e.target === purchasePopup) closePurchasePopup(); });
+    document.getElementById("confirmShoppingPurchaseBtn")?.addEventListener("click", () => {
+        const item = (data.shoppingList || []).find(x => String(x.id) === String(pendingPurchaseId));
+        if (!item) return closePurchasePopup();
+        const price = shoppingUnitPrice(purchasePrice.value);
+        if (Number.isNaN(price) || (price != null && shoppingQuantityNumber(item.quantity) == null)) {
+            purchasePrice.classList.add("invalid");
+            alert("Provjeri cijenu i količinu. Cijenu možeš ostaviti praznu.");
+            return;
+        }
+        item.unitPrice = price;
+        item.status = "purchased";
+        item.purchasedAt = new Date().toISOString();
+        if (!syncShoppingExpense(item)) return;
+        saveToLocal();
+        closePurchasePopup();
+        renderShoppingItems();
+        renderShoppingSummary();
+        refreshShoppingFinancialOverview();
+    });
 
     function openListPopup() {
         if (!listPopup) return;
@@ -303,12 +445,27 @@ function renderShoppingListSection() {
         resetShoppingItemForm();
     }
 
+    function refreshShoppingFinancialOverview() {
+        // Osvježi finansijski pregled bez ponovnog renderovanja Home ekrana:
+        // otvorena lista, filter i pozicija korisnika ostaju sačuvani.
+        renderTransactionList();
+        recalc();
+    }
+
+    function renderShoppingSummary() {
+        const summary = getShoppingSummary(getActiveProjectShoppingItems());
+        const values = root.querySelectorAll(".shopping-stat strong");
+        [summary.total, summary.purchased, summary.planned].forEach((value, i) => {
+            if (values[i]) values[i].textContent = value;
+        });
+    }
+
     function renderShoppingItems() {
         const itemsRoot = document.getElementById("shoppingListItems");
         if (!itemsRoot) return;
 
         const filterValue = filterEl?.value || "all";
-        const visibleItems = items.filter(item => filterValue === "all" || item.status === filterValue);
+        const visibleItems = getActiveProjectShoppingItems().filter(item => filterValue === "all" || item.status === filterValue);
 
         if (visibleItems.length === 0) {
             itemsRoot.innerHTML = `<div class="shopping-empty">Nema stavki za odabrani filter.</div>`;
@@ -329,6 +486,7 @@ function renderShoppingListSection() {
                     <div class="shopping-item-body">
                         <div class="shopping-meta-row"><span>Napomena</span><strong>${item.note || "-"}</strong></div>
                         <div class="shopping-meta-row"><span>Dimenzije</span><strong>${item.dimensions || "-"}</strong></div>
+                        <div class="shopping-meta-row"><span>Cijena/kom</span><strong>${item.unitPrice == null ? "Bez cijene" : item.unitPrice.toFixed(2) + " KM"}</strong></div>
                     </div>
 
                     <div class="shopping-item-actions">
@@ -340,6 +498,31 @@ function renderShoppingListSection() {
             `;
         }).join("");
     }
+
+    // Povezane transakcije uređuju se kroz izvornu stavku liste, nikad kroz
+    // arhiviranje i kreiranje nove transakcije (što bi prekinulo vezu).
+    window.a3zFindShoppingItemForExpense = (expenseId) => {
+        const tx = data.transactions.find(t => String(t.id) === String(expenseId) && !t.deleted);
+        if (!tx) return null;
+        return (data.shoppingList || []).find(item =>
+            String(item.convertedExpenseId) === String(expenseId) &&
+            item.projectId === tx.projectId
+        ) || null;
+    };
+    window.addEventListener("a3z:editShoppingExpense", (event) => {
+        const item = (data.shoppingList || []).find(entry =>
+            String(entry.id) === String(event.detail?.itemId) &&
+            entry.projectId === data.activeProjectId
+        );
+        if (!item) return;
+        const transactionPopup = document.getElementById("transactionFormPopup");
+        if (transactionPopup) transactionPopup.style.display = "none";
+        // Filter može sakriti kupljenu stavku, pa ga prebacujemo na sve.
+        if (filterEl) filterEl.value = "all";
+        openListPopup();
+        fillShoppingItemForm(item);
+        openFormPopup();
+    });
 
     openListBtn?.addEventListener("click", openListPopup);
     openFormBtn?.addEventListener("click", () => {
@@ -365,12 +548,14 @@ function renderShoppingListSection() {
         const quantityEl = document.getElementById("shoppingItemQuantity");
         const dimensionsEl = document.getElementById("shoppingItemDimensions");
         const noteEl = document.getElementById("shoppingItemNote");
+        const priceEl = document.getElementById("shoppingItemUnitPrice");
 
         const id = idEl.value;
         const name = nameEl.value.trim();
         const quantity = quantityEl.value.trim();
         const dimensions = dimensionsEl.value.trim();
         const note = noteEl.value.trim();
+        const unitPrice = shoppingUnitPrice(priceEl.value);
 
         [nameEl, quantityEl, dimensionsEl, noteEl].forEach(el => el.classList.remove("invalid"));
 
@@ -379,8 +564,12 @@ function renderShoppingListSection() {
             nameEl.classList.add("invalid");
             isValid = false;
         }
+        if (Number.isNaN(unitPrice)) {
+            priceEl.classList.add("invalid");
+            isValid = false;
+        }
         if (!isValid) {
-            alert("Unesite ispravne podatke stavke za kupovinu.");
+            alert("Unesite ispravne podatke stavke za kupovinu (cijena može ostati prazna).");
             return;
         }
 
@@ -389,7 +578,12 @@ function renderShoppingListSection() {
             existingItem.name = name;
             existingItem.quantity = quantity;
             existingItem.dimensions = dimensions;
+            if (existingItem.status === "purchased" && unitPrice != null && shoppingQuantityNumber(quantity) == null) {
+                alert("Količina mora početi brojem za automatski obračun troška."); return;
+            }
             existingItem.note = note;
+            existingItem.unitPrice = unitPrice;
+            syncShoppingExpense(existingItem);
         } else {
             data.shoppingList.push({
                 id: createId(),
@@ -398,6 +592,7 @@ function renderShoppingListSection() {
                 quantity,
                 dimensions,
                 note,
+                unitPrice,
                 status: "planned",
                 createdAt: new Date().toISOString(),
                 purchasedAt: null,
@@ -406,7 +601,11 @@ function renderShoppingListSection() {
         }
 
         saveToLocal();
-        renderHome();
+        closeFormPopup();
+        // Sačuvaj otvorenu listu i aktivni filter.
+        renderShoppingItems();
+        renderShoppingSummary();
+        refreshShoppingFinancialOverview();
     });
 
     document.getElementById("cancelShoppingItemEditBtn")?.addEventListener("click", closeFormPopup);
@@ -428,17 +627,28 @@ function renderShoppingListSection() {
         }
 
         if (action === "toggle-status") {
-            item.status = item.status === "purchased" ? "planned" : "purchased";
-            item.purchasedAt = item.status === "purchased" ? new Date().toISOString() : null;
+            const wasPurchased = item.status === "purchased";
+            if (!wasPurchased) {
+                openPurchasePopup(item);
+                return;
+            }
+            item.status = "planned";
+            item.purchasedAt = null;
+            syncShoppingExpense(item);
             saveToLocal();
-            renderHome();
+            renderShoppingItems();
+            renderShoppingSummary();
+        refreshShoppingFinancialOverview();
             return;
         }
 
         if (action === "delete") {
+            if (item.convertedExpenseId && !confirm("Stavka je već knjižena kao trošak. Brisanje stavke NE briše trošak. Nastaviti?")) return;
             data.shoppingList = (data.shoppingList || []).filter(entry => String(entry.id) !== String(item.id));
             saveToLocal();
-            renderHome();
+            renderShoppingItems();
+            renderShoppingSummary();
+        refreshShoppingFinancialOverview();
         }
     });
 
