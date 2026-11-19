@@ -1,5 +1,6 @@
 import { saveTransaction, editTransaction, deleteTransaction, getTransactionsForCurrentMonth } from "./transactions.js";
 import { recalc } from "./calc.js";
+import { data } from "./main.js";
 import { getSelectedExpenseCategory, isAutoDescriptionCategory, UTILITIES_CATEGORY } from "./expenseCategories.js";
 
 function toText(value) {
@@ -152,6 +153,17 @@ export function renderTransactionList() {
 
         const descTd = document.createElement("td");
         descTd.textContent = toText(t.desc);
+        if (!t.deleted && (t.edited || t.correctionHistory?.length)) {
+            const badge=document.createElement('button');
+            badge.type='button';badge.className='a3zCorrectionBadge';
+            badge.textContent='Korigovano';badge.title='Pregled historije korekcija';
+            badge.dataset.historyId=String(t.id);
+            descTd.append(' ',badge);
+        }
+        if (t.deleted) {
+            const badge=document.createElement('span');badge.className='a3zDeletedBadge';
+            badge.textContent='Izbrisano';descTd.append(' ',badge);
+        }
 
         const catTd = document.createElement("td");
         catTd.textContent = toText(t.cat);
@@ -175,7 +187,7 @@ export function renderTransactionList() {
         delBtn.type = "button";
         delBtn.textContent = "🗑️";
 
-        actionsTd.append(editBtn, delBtn);
+        if (!t.deleted) actionsTd.append(editBtn, delBtn);
         tr.append(dateTd, descTd, catTd, amountTd, typeTd, actionsTd);
 
         list.appendChild(tr);
@@ -184,7 +196,27 @@ export function renderTransactionList() {
     if (!list.dataset.boundClick) {
         list.addEventListener("click", (e) => {
             const btn = e.target.closest("button");
-            if (!btn || !btn.dataset.id) return;
+            if (!btn) return;
+            if (btn.dataset.historyId) {
+                const tx=data.transactions.find(x=>String(x.id)===btn.dataset.historyId);
+                const history=tx?.correctionHistory||[];
+                const text=history.length ? history.map((h,i)=>{
+                    const p=h.previous;
+                    return `${i+1}. ${new Date(h.at).toLocaleString('bs-BA')}\n${p.desc||'—'} — ${Number(p.amount).toFixed(2)} KM (${p.date||'—'})`;
+                }).join('\n\n') : 'Ranija vrijednost nije dostupna za ovaj stariji zapis.';
+                alert('Historija korekcija\n\n'+text);return;
+            }
+            if (!btn.dataset.id) return;
+
+            const linkedShoppingItem = (window.a3zFindShoppingItemForExpense?.(btn.dataset.id)) || null;
+            if (linkedShoppingItem) {
+                if (btn.classList.contains("editBtn")) {
+                    window.dispatchEvent(new CustomEvent("a3z:editShoppingExpense", { detail: { itemId: linkedShoppingItem.id } }));
+                } else if (btn.classList.contains("delBtn")) {
+                    alert("Ovaj trošak je povezan s listom za kupovinu. Za poništavanje troška otvorite stavku na listi, uklonite cijenu ili je vratite u Planirano.");
+                }
+                return;
+            }
 
             if (btn.classList.contains("editBtn")) {
                 editTransaction(btn.dataset.id);
@@ -196,6 +228,11 @@ export function renderTransactionList() {
             }
 
             if (btn.classList.contains("delBtn")) {
+                const transaction = data.transactions.find(x => String(x.id) === String(btn.dataset.id));
+                if (!transaction || transaction.deleted) return;
+                const description = String(transaction.desc || "Bez opisa");
+                const amount = Number(transaction.amount || 0).toFixed(2);
+                if (!window.confirm(`Obrisati ovu transakciju?\n\n${description}\nIznos: ${amount} KM\n\nStavka će ostati u evidenciji označena kao Izbrisano, ali neće ulaziti u obračune.`)) return;
                 deleteTransaction(btn.dataset.id);
                 renderTransactionList();
                 recalc();

@@ -1,4 +1,4 @@
-import { activateTab, data, OVERHEAD_PROJECT_ID, setActiveProject } from "./main.js";
+import { activateTab, addProject, data, OVERHEAD_PROJECT_ID, setActiveProject } from "./main.js";
 import { saveToLocal } from "./storage.js";
 import { createId, normalizeMoney } from "./utils.js";
 import { preventWheelValueChange, syncExpenseInputGroup } from "./formHelpers.js";
@@ -99,6 +99,23 @@ function escapeAttributeValue(value) {
         .replace(/>/g, "&gt;");
 }
 
+
+function deadlineDate(start, days) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '') || !Number.isInteger(Number(days)) || Number(days) < 0 || days === '' || days == null) return null;
+    const d = new Date(`${start}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return null;
+    d.setDate(d.getDate() + Number(days));
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function deadlineInfo(project) {
+    const end = deadlineDate(project.takeoverDate, project.productionDays);
+    if (!end) return {end:null, label:'Nije definisan'};
+    const today = new Date(); today.setHours(12,0,0,0);
+    const due = new Date(`${end}T12:00:00`);
+    const days = Math.round((due-today)/86400000);
+    return {end, days, label:days<0 ? `🔴 Kasni ${-days} dana` : days<=7 ? `🟡 Još ${days} dana` : `🟢 Još ${days} dana`};
+}
+
 export function renderProjectsPage() {
     const root = document.getElementById("projects");
 
@@ -122,7 +139,43 @@ export function renderProjectsPage() {
 
     root.innerHTML = `
         <div class="card">
-            <h2>Aktivni projekti</h2>
+            <div class="projects-heading-row"><h2>Aktivni projekti</h2><button id="toggleNewProjectBtn" type="button">+ Novi projekat</button></div>
+            <div id="newProjectPanel" class="a3z-project-modal-backdrop" hidden>
+                <section class="a3z-project-modal" role="dialog" aria-modal="true" aria-labelledby="newProjectTitle">
+                    <header class="a3z-project-modal-header">
+                        <h3 id="newProjectTitle">Novi projekat</h3>
+                        <button id="closeNewProjectBtn" type="button" class="a3z-project-modal-close" aria-label="Zatvori">×</button>
+                    </header>
+                    <div class="a3z-project-modal-body">
+                        <div class="a3z-project-field">
+                            <label for="projectNameInput">Naziv projekta / kupca</label>
+                            <input type="text" id="projectNameInput" placeholder="npr. Kuhinja – Porodica Hodžić">
+                        </div>
+                        <div class="a3z-project-field-grid">
+                            <div class="a3z-project-field">
+                                <label for="projectTakeoverDateInput">Datum početka</label>
+                                <input type="date" id="projectTakeoverDateInput">
+                            </div>
+                            <div class="a3z-project-field">
+                                <label for="projectTotalInput">Ukupna cijena (KM)</label>
+                                <input type="number" id="projectTotalInput" min="0" step="0.01" placeholder="0.00">
+                            </div>
+                        </div>
+                        <div class="a3z-project-field-grid">
+                            <div class="a3z-project-field"><label for="projectProductionDaysInput">Rok izrade (kalendarskih dana)</label><input type="number" id="projectProductionDaysInput" min="0" step="1" placeholder="npr. 30"></div>
+                            <div class="a3z-project-field"><label for="projectPlannedEnd">Planirani završetak</label><input type="text" id="projectPlannedEnd" readonly placeholder="Unesite rok"></div>
+                        </div>
+                        <div class="a3z-project-field">
+                            <label for="projectAdvanceInput">Predujam (KM)</label>
+                            <input type="number" id="projectAdvanceInput" min="0" step="0.01" placeholder="0.00">
+                        </div>
+                    </div>
+                    <footer class="a3z-project-modal-actions">
+                        <button id="cancelNewProjectBtn" type="button" class="a3z-project-cancel">Odustani</button>
+                        <button id="saveProjectBtn" type="button">Kreiraj projekat</button>
+                    </footer>
+                </section>
+            </div>
             <div class="filter-bar">
                 <div class="filter-field">
                     <label>Pretraga projekta</label>
@@ -133,22 +186,22 @@ export function renderProjectsPage() {
                     <select id="projectsStatusFilter">
                         <option value="all"${projectsStatusValue === "all" ? " selected" : ""}>Svi projekti</option>
                         <option value="active"${projectsStatusValue === "active" ? " selected" : ""}>Aktivni</option>
-                        <option value="archived"${projectsStatusValue === "archived" ? " selected" : ""}>Arhivirani</option>
+                        <option value="archived"${projectsStatusValue === "archived" ? " selected" : ""}>Završeni</option>
                     </select>
                 </div>
             </div>
-            <table class="transactionsTable">
+            <table class="transactionsTable a3z-projects-table a3z-active-projects-table">
                 <thead>
                     <tr>
                         <th>Naziv</th>
                         <th>Datum preuzimanja</th>
-                        <th>Ukupna cijena</th>
-                        <th>Predujam</th>
-                        <th>Prihod</th>
-                        <th>Trošak</th>
-                        <th>Neto</th>
+                        <th>Ukupna cijena (KM)</th>
+                        <th>Predujam (KM)</th>
+                        <th>Prihod (KM)</th>
+                        <th>Trošak (KM)</th>
+                        <th>Neto (KM)</th>
                         <th>Kupovina</th>
-                        <th>Status</th>
+                        <th>Rok izrade</th>
                         <th>Akcije</th>
                     </tr>
                 </thead>
@@ -157,27 +210,31 @@ export function renderProjectsPage() {
         </div>
 
         <div class="card">
-            <button id="toggleArchivedProjects" type="button" style="margin-bottom: 12px;">+ Prikaži arhivirane projekte</button>
+            <button id="toggleArchivedProjects" type="button" style="margin-bottom: 12px;">+ Prikaži završene projekte</button>
             <div id="archivedProjectsContainer" style="display:${archivedProjectsContainerState};">
-                <h2>Arhivirani projekti</h2>
-                <table class="transactionsTable">
+                <h2>Završeni projekti</h2>
+                <table class="transactionsTable a3z-projects-table a3z-completed-projects-table">
                     <thead>
                         <tr>
                             <th>Naziv</th>
                             <th>Datum preuzimanja</th>
-                            <th>Ukupna cijena</th>
-                            <th>Predujam</th>
+                            <th>Vrijednost</th>
                             <th>Prihod</th>
                             <th>Trošak</th>
                             <th>Neto</th>
-                            <th>Kupovina</th>
-                            <th>Status</th>
-                            <th>Akcije</th>
+                            <th>Datum završetka</th>
+                            <th>Akcija</th>
                         </tr>
                     </thead>
                     <tbody id="projectsListArchived"></tbody>
                 </table>
             </div>
+        </div>
+        <div id="completedProjectDetailsBackdrop" class="a3z-project-modal-backdrop" hidden>
+            <section class="a3z-project-modal" role="dialog" aria-modal="true" aria-label="Pregled završenog projekta">
+                <header class="a3z-project-modal-header"><h3>Detalji projekta</h3><button id="closeCompletedDetails" class="a3z-project-modal-close" type="button" aria-label="Zatvori">×</button></header>
+                <div class="a3z-project-modal-body" id="completedProjectDetails" style="max-height:65vh;overflow:auto"></div>
+            </section>
         </div>
 
         <div class="card">
@@ -292,6 +349,9 @@ export function renderProjectsPage() {
                 <label>Ime projekta / kupca</label>
                 <input type="text" id="editProjectName" placeholder="Odaberi projekat iz tabele">
 
+                <label>Datum početka</label><input type="date" id="editProjectStart">
+                <label>Rok izrade (kalendarskih dana)</label><input type="number" id="editProjectProductionDays" min="0" step="1" placeholder="Nije definisan">
+                <div id="editProjectPlannedEnd" style="margin:6px 0 12px;color:#64748b"></div>
                 <label>Ukupna cijena projekta (KM)</label>
                 <input type="number" id="editProjectTotal" min="0" step="0.01">
 
@@ -400,6 +460,16 @@ export function renderProjectsPage() {
         return !project.archived && matchesStatus && matchesSearch;
     });
 
+    // Projekti s prekoračenim i najbližim rokovima prikazuju se prvi.
+    // Projekti bez roka ostaju na kraju; izvorni podaci se ne mijenjaju.
+    activeProjects.sort((a, b) => {
+        const aDeadline = deadlineInfo(a);
+        const bDeadline = deadlineInfo(b);
+        const aEnd = aDeadline.end || '9999-12-31';
+        const bEnd = bDeadline.end || '9999-12-31';
+        return aEnd.localeCompare(bEnd) || String(b.takeoverDate || '').localeCompare(String(a.takeoverDate || ''));
+    });
+
     const archivedProjects = allProjects.filter(project => {
         const matchesStatus = projectsStatusValue === "all" || projectsStatusValue === "archived";
         const matchesSearch = !projectsSearchValue || [
@@ -425,27 +495,71 @@ export function renderProjectsPage() {
         const shoppingStats = getShoppingListStats(project.id);
         const tr = document.createElement("tr");
 
-        const statusText = project.archived ? "Arhiviran" : "Aktivan";
+        // Formatiranje je samo za prikaz; izvorni finansijski iznosi ostaju nepromijenjeni.
+        const displayAmount = (value) => {
+            const amount = Number(value || 0);
+            return new Intl.NumberFormat('bs-BA', {
+                minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+                maximumFractionDigits: 2
+            }).format(amount);
+        };
 
-        const cells = [
-            project.name,
-            formatDate(project.takeoverDate),
+        const deadline = deadlineInfo(project);
+        const cells = project.archived ? [
+            project.name, formatDate(project.takeoverDate),
             `${Number(project.totalPrice || 0).toFixed(2)} KM`,
-            `${Number(project.advance || 0).toFixed(2)} KM`,
-            `${stats.income.toFixed(2)} KM`,
-            `${stats.expense.toFixed(2)} KM`,
-            `${stats.profit.toFixed(2)} KM`,
-            shoppingStats.total > 0 ? `${shoppingStats.purchased}/${shoppingStats.total}` : "-",
-            statusText
+            `${stats.income.toFixed(2)} KM`, `${stats.expense.toFixed(2)} KM`,
+            `${stats.profit.toFixed(2)} KM`, project.completedAt ? formatDate(project.completedAt) : 'Nije evidentiran'
+        ] : [
+            project.name, formatDate(project.takeoverDate),
+            displayAmount(project.totalPrice),
+            displayAmount(project.advance),
+            displayAmount(stats.income), displayAmount(stats.expense),
+            displayAmount(stats.profit),
+            shoppingStats.total > 0 ? `${shoppingStats.purchased}/${shoppingStats.total}` : '-',
+            deadline.label + (deadline.end ? ` · ${formatDate(deadline.end)}` : '')
         ];
-
-        cells.forEach(value => {
-            const td = document.createElement("td");
-            td.textContent = value;
+        const columnLabels = project.archived
+            ? ['Projekat', 'Datum preuzimanja', 'Vrijednost', 'Prihod', 'Trošak', 'Neto', 'Datum završetka']
+            : ['Projekat', 'Datum preuzimanja', 'Vrijednost (KM)', 'Predujam (KM)', 'Prihod (KM)', 'Trošak (KM)', 'Neto (KM)', 'Kupovina', 'Rok izrade'];
+        cells.forEach((value, index) => {
+            const td = document.createElement('td');
+            td.dataset.label = columnLabels[index];
+            if (project.archived && index === 0) {
+                const link = document.createElement('button');
+                link.type = 'button'; link.className = 'a3z-project-detail-link';
+                link.textContent = value;
+                link.addEventListener('click', () => {
+                    const detail = document.getElementById('completedProjectDetails');
+                    const lines = [
+                        ['Projekat', project.name], ['Datum preuzimanja', formatDate(project.takeoverDate)],
+                        ['Dogovoreni rok', deadline.end ? `${project.productionDays} dana` : 'Nije definisan'],
+                        ['Planirani završetak', deadline.end ? formatDate(deadline.end) : 'Nije definisan'],
+                        ['Stvarni završetak', project.completedAt ? formatDate(project.completedAt) : 'Nije evidentiran'],
+                        ['Vrijednost', `${Number(project.totalPrice||0).toFixed(2)} KM`],
+                        ['Predujam', `${Number(project.advance||0).toFixed(2)} KM`],
+                        ['Primljeno', `${stats.income.toFixed(2)} KM`], ['Troškovi', `${stats.expense.toFixed(2)} KM`],
+                        ['Neto', `${stats.profit.toFixed(2)} KM`]
+                    ];
+                    if (deadline.end && project.completedAt) lines.push(['Rok', project.completedAt <= deadline.end ? 'Završen na vrijeme' : 'Završen sa zakašnjenjem']);
+                    detail.replaceChildren();
+                    const title = document.createElement('h3'); title.textContent = 'Pregled završenog projekta'; detail.append(title);
+                    for (const [label,value] of lines) { const row=document.createElement('p'); const b=document.createElement('strong'); b.textContent=label+': '; row.append(b,document.createTextNode(value)); detail.append(row); }
+                    const txTitle=document.createElement('h4'); txTitle.textContent='Evidentirane transakcije'; detail.append(txTitle);
+                    const transactions=data.transactions.filter(t=>String(t.projectId)===String(project.id) && !t.deleted);
+                    if (!transactions.length) {const empty=document.createElement('p');empty.textContent='Nema transakcija.';detail.append(empty);}
+                    transactions.forEach(t=>{const row=document.createElement('p');row.textContent=`${formatDate(t.date)} · ${t.desc||t.cat||t.type||''} · ${Number(t.amount||0).toFixed(2)} KM`;detail.append(row);});
+                    document.getElementById('completedProjectDetailsBackdrop').hidden=false;
+                });
+                td.append(link);
+            } else td.textContent = value;
             tr.appendChild(td);
         });
 
         const actionsTd = document.createElement("td");
+        actionsTd.dataset.label = 'Akcije';
+        const actionsGroup = document.createElement('div');
+        actionsGroup.className = 'a3z-project-actions';
 
         const openBtn = document.createElement("button");
         openBtn.className = "smallBtn";
@@ -453,7 +567,7 @@ export function renderProjectsPage() {
         openBtn.textContent = "Otvori";
         openBtn.addEventListener("click", () => {
             if (project.archived) {
-                alert("Arhivirani projekat prvo vratite iz arhive.");
+                alert("Završeni projekat prvo ponovo aktivirajte.");
                 return;
             }
             setActiveProject(project.id);
@@ -468,6 +582,9 @@ export function renderProjectsPage() {
         editBtn.addEventListener("click", () => {
             document.getElementById("editProjectId").value = project.id;
             document.getElementById("editProjectName").value = project.name;
+            document.getElementById('editProjectStart').value = project.takeoverDate || '';
+            document.getElementById('editProjectProductionDays').value = project.productionDays ?? '';
+            updateEditDeadline();
             document.getElementById("editProjectTotal").value = Number(project.totalPrice || 0);
             document.getElementById("editProjectAdvance").value = Number(project.advance || 0);
             openEditProjectPopup();
@@ -476,31 +593,34 @@ export function renderProjectsPage() {
         const archiveBtn = document.createElement("button");
         archiveBtn.className = "smallBtn delBtn";
         archiveBtn.type = "button";
-        archiveBtn.textContent = project.archived ? "Vrati" : "Arhiviraj";
+        archiveBtn.textContent = project.archived ? "Ponovo aktiviraj" : "Završi projekat";
         archiveBtn.addEventListener("click", () => {
             if (!project.archived) {
-                const activeProjects = data.projects.filter(p => !p.archived && !p.system);
-                if (activeProjects.length <= 1) {
-                    alert("Nije moguće arhivirati jedini aktivni projekat.");
-                    return;
-                }
+                if (!window.confirm(`Završiti projekat „${project.name}“? Finansijski podaci ostaju sačuvani.`)) return;
                 project.archived = true;
-
+                // Lokalni kalendarski datum, nezavisan od UTC vremenske zone.
+                const now = new Date();
+                project.completedAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
                 if (data.activeProjectId === project.id) {
-                    const fallback = data.projects.find(
-                        p => !p.archived && !p.system && p.id !== project.id
-                    );
-                    if (fallback) setActiveProject(fallback.id);
+                    const fallback = data.projects.find(p => !p.archived && !p.system && p.id !== project.id);
+                    data.activeProjectId = fallback ? fallback.id : null;
                 }
             } else {
+                if (!window.confirm(`Ponovo aktivirati projekat „${project.name}“? Datum završetka bit će uklonjen.`)) return;
                 project.archived = false;
+                project.completedAt = null;
+                if (!data.activeProjectId || !data.projects.some(p => p.id === data.activeProjectId && !p.archived && !p.system)) {
+                    setActiveProject(project.id);
+                }
             }
 
             saveToLocal();
             renderProjectsPage();
         });
 
-        actionsTd.append(openBtn, editBtn, archiveBtn);
+        if (!project.archived) actionsGroup.append(openBtn, editBtn);
+        actionsGroup.append(archiveBtn);
+        actionsTd.append(actionsGroup);
         tr.appendChild(actionsTd);
         listContainer.appendChild(tr);
     }
@@ -514,6 +634,14 @@ export function renderProjectsPage() {
     archivedProjects.forEach(project => {
         renderProjectRow(project, listArchived);
     });
+    if (!archivedProjects.length) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 8;
+        cell.textContent = 'Nema završenih projekata za odabrani filter.';
+        row.appendChild(cell);
+        listArchived.appendChild(row);
+    }
 
     const currentMonthKey = getCurrentMonthKey();
     const companyExpenses = getCompanyExpenses().filter(matchesCompanyExpenseSearch);
@@ -596,21 +724,32 @@ export function renderProjectsPage() {
         });
     }
 
-    // Toggle za arhivirane projekte
+    const detailsBackdrop = document.getElementById('completedProjectDetailsBackdrop');
+    document.getElementById('closeCompletedDetails')?.addEventListener('click',()=>{detailsBackdrop.hidden=true;});
+    detailsBackdrop?.addEventListener('click',e=>{if(e.target===detailsBackdrop) detailsBackdrop.hidden=true;});
+    // Toggle za završene projekte
     const toggleBtn = document.getElementById("toggleArchivedProjects");
     const archivedContainer = document.getElementById("archivedProjectsContainer");
     const toggleCompanyArchiveBtn = document.getElementById("toggleCompanyExpensesArchive");
     const companyArchiveContainer = document.getElementById("companyExpensesArchiveContainer");
 
-    if (archivedProjects.length === 0) {
-        toggleBtn.style.display = "none";
-    }
-
-    toggleBtn.addEventListener("click", () => {
+    const completedCount = archivedProjects.length;
+    const updateCompletedControls = () => {
+        const expanded = archivedContainer.style.display !== "none";
+        toggleBtn.textContent = `${expanded ? '− Sakrij' : '+ Prikaži'} završene projekte (${completedCount})`;
+        toggleBtn.setAttribute('aria-expanded', String(expanded));
+    };
+    const toggleCompleted = () => {
         const isHidden = archivedContainer.style.display === "none";
         archivedContainer.style.display = isHidden ? "block" : "none";
-        toggleBtn.textContent = isHidden ? "- Sakrij arhivirane projekte" : "+ Prikaži arhivirane projekte";
-    });
+        updateCompletedControls();
+        if (isHidden && window.matchMedia('(max-width: 768px)').matches) {
+            archivedContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    };
+    // Kontrole ostaju dostupne i kada filter trenutno nema završenih projekata.
+    toggleBtn.addEventListener("click", toggleCompleted);
+    updateCompletedControls();
 
     if (archivedCompanyExpenses.length === 0) {
         toggleCompanyArchiveBtn.style.display = "none";
@@ -690,6 +829,12 @@ export function renderProjectsPage() {
         descriptionInputId: "quickCompanyExpenseDescription"
     });
 
+    function updateEditDeadline() {
+        const date = deadlineDate(document.getElementById('editProjectStart')?.value, document.getElementById('editProjectProductionDays')?.value);
+        document.getElementById('editProjectPlannedEnd').textContent = 'Planirani završetak: ' + (date ? formatDate(date) : 'Nije definisan');
+    }
+    document.getElementById('editProjectStart')?.addEventListener('input',updateEditDeadline);
+    document.getElementById('editProjectProductionDays')?.addEventListener('input',updateEditDeadline);
     document.getElementById("saveProjectChangesBtn").addEventListener("click", () => {
         const id = document.getElementById("editProjectId").value;
         const nameEl = document.getElementById("editProjectName");
@@ -727,6 +872,13 @@ export function renderProjectsPage() {
             return;
         }
 
+        const newStart = document.getElementById('editProjectStart').value;
+        const daysValue = document.getElementById('editProjectProductionDays').value;
+        if (!newStart || (daysValue !== '' && (!/^\d+$/.test(daysValue) || Number(daysValue) > 36500))) {
+            alert('Unesite ispravan datum početka i rok izrade.'); return;
+        }
+        project.takeoverDate = newStart;
+        project.productionDays = daysValue === '' ? null : Number(daysValue);
         project.name = name;
         project.totalPrice = total;
         project.advance = advance;
@@ -873,6 +1025,74 @@ export function renderProjectsPage() {
             descriptionInputId: "quickCompanyExpenseDescription"
         });
         quickCompanyExpenseDateEl?.focus();
+    });
+
+    const newProjectPanel = document.getElementById("newProjectPanel");
+    const projectTakeoverDateInput = document.getElementById("projectTakeoverDateInput");
+    if (projectTakeoverDateInput) projectTakeoverDateInput.value = new Date().toISOString().slice(0, 10);
+    preventWheelValueChange(document.getElementById("projectTotalInput"));
+    preventWheelValueChange(document.getElementById("projectAdvanceInput"));
+    const daysInput = document.getElementById('projectProductionDaysInput');
+    const updateNewDeadline = () => {
+        const due = deadlineDate(projectTakeoverDateInput.value, daysInput.value);
+        document.getElementById('projectPlannedEnd').value = due ? formatDate(due) : '';
+    };
+    projectTakeoverDateInput?.addEventListener('input',updateNewDeadline);
+    daysInput?.addEventListener('input',updateNewDeadline);
+    const openNewProject = () => {
+        newProjectPanel.hidden = false;
+        document.getElementById("projectNameInput")?.focus();
+    };
+    const closeNewProject = () => {
+        newProjectPanel.hidden = true;
+        document.getElementById("toggleNewProjectBtn")?.focus();
+    };
+    document.getElementById("toggleNewProjectBtn")?.addEventListener("click", openNewProject);
+    document.getElementById("closeNewProjectBtn")?.addEventListener("click", closeNewProject);
+    document.getElementById("cancelNewProjectBtn")?.addEventListener("click", closeNewProject);
+    newProjectPanel?.addEventListener("click", event => {
+        if (event.target === newProjectPanel) closeNewProject();
+    });
+    newProjectPanel?.addEventListener("keydown", event => {
+        if (event.key === "Escape") { event.preventDefault(); closeNewProject(); }
+        if (event.key === "Tab") {
+            const controls = [...newProjectPanel.querySelectorAll('button, input')].filter(el => !el.disabled);
+            const first = controls[0], last = controls[controls.length - 1];
+            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        }
+    });
+    document.getElementById("saveProjectBtn")?.addEventListener("click", () => {
+        const nameInput = document.getElementById("projectNameInput");
+        const takeoverDateInput = document.getElementById("projectTakeoverDateInput");
+        const totalInput = document.getElementById("projectTotalInput");
+        const advanceInput = document.getElementById("projectAdvanceInput");
+        const name = nameInput.value.trim();
+        const takeoverDate = takeoverDateInput.value;
+        const totalPrice = normalizeMoney(totalInput.value || 0);
+        const advance = normalizeMoney(advanceInput.value || 0);
+        [nameInput, takeoverDateInput, totalInput, advanceInput].forEach(el => el.classList.remove("invalid"));
+        let valid = true;
+        if (!name) { nameInput.classList.add("invalid"); valid = false; }
+        if (!takeoverDate) { takeoverDateInput.classList.add("invalid"); valid = false; }
+        if (!Number.isFinite(totalPrice) || totalPrice < 0) { totalInput.classList.add("invalid"); valid = false; }
+        if (!Number.isFinite(advance) || advance < 0) { advanceInput.classList.add("invalid"); valid = false; }
+        if (!valid) { alert("Unesite ispravne podatke projekta."); return; }
+        const daysValue = daysInput.value;
+        if (daysValue !== '' && (!/^\d+$/.test(daysValue) || Number(daysValue)>36500)) {
+            daysInput.classList.add('invalid'); alert('Unesite ispravan broj kalendarskih dana.'); return;
+        }
+        const project = addProject({ name, totalPrice, advance, takeoverDate });
+        project.productionDays = daysValue === '' ? null : Number(daysValue);
+        if (advance > 0) {
+            data.transactions.push({
+                id: Date.now(), projectId: project.id, date: new Date().toISOString().slice(0, 10),
+                type: "Prihod", desc: `Predujam - ${project.name}`, amount: advance,
+                cat: "-", who: "Firma", source: "advance", deleted: false
+            });
+        }
+        saveToLocal();
+        renderProjectsPage();
     });
 
     document.getElementById("projectsSearchInput")?.addEventListener("input", () => renderProjectsPage());

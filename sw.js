@@ -1,16 +1,18 @@
-const CACHE_NAME = "a3z-finance-v3";
+const CACHE_NAME = "a3z-finance-faza3-production-v2";
 const APP_SHELL = [
 	"./",
 	"./index.html",
 	"./manifest.json",
 	"./css/style.css",
 	"./js/main.js",
+	"./js/cloud-auth.js",
 	"./js/projects.js",
 	"./js/ui-home.js",
 	"./js/ui.js",
 	"./js/calc.js",
 	"./js/months.js",
 	"./js/storage.js",
+	"./js/backup.js",
 	"./js/transactions.js",
 	"./js/importExport.js",
 	"./icons/logo-192.png",
@@ -81,3 +83,4 @@ self.addEventListener("fetch", event => {
 		})
 	);
 });
+

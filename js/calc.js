@@ -72,6 +72,9 @@ export function recalc() {
     const projectTotalPriceEl = document.getElementById("projectTotalPrice");
     if (projectTotalPriceEl) projectTotalPriceEl.innerText = totalPrice.toFixed(2);
 
+    const projectIncomeAmountEl = document.getElementById("projectIncomeAmount");
+    if (projectIncomeAmountEl) projectIncomeAmountEl.innerText = projectIncome.toFixed(2);
+
     const projectAdvanceEl = document.getElementById("projectAdvance");
     if (projectAdvanceEl) projectAdvanceEl.innerText = advance.toFixed(2);
 

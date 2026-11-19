@@ -1,6 +1,6 @@
 import { renderHome } from "./ui-home.js";
 import { renderMonthsPage } from "./months.js";
-import { exportJSON, getUnsavedExportChanges, initStorage, syncFromSharedJSONOnStartup } from "./storage.js";
+import { exportJSON, getUnsavedExportChanges, initStorage, isStorageLocked, startAutomaticBackupTimer } from "./storage.js";
 import { renderImportExportPage } from "./importExport.js";
 import { renderProjectsPage } from "./projects.js";
 import { createId, normalizeMoney } from "./utils.js";
@@ -47,7 +47,7 @@ initStorage();
 
 function getPreferredActiveProjectId() {
     const firstActive = data.projects.find(p => !p.archived && !p.system);
-    return firstActive ? firstActive.id : (data.projects[0] ? data.projects[0].id : null);
+    return firstActive ? firstActive.id : null;
 }
 
 if (!Array.isArray(data.projects) || data.projects.length === 0) {
@@ -72,7 +72,7 @@ if (activeProject?.archived) {
 }
 
 export function getActiveProject() {
-    return data.projects.find(p => p.id === data.activeProjectId) || null;
+    return data.projects.find(p => p.id === data.activeProjectId && !p.archived && !p.system) || null;
 }
 
 export function addProject({ name, totalPrice, advance, takeoverDate }) {
@@ -161,7 +161,11 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 async function startApp() {
-    await syncFromSharedJSONOnStartup();
+    if (isStorageLocked()) {
+        document.getElementById("home").textContent = "Lokalni podaci nisu ispravno učitani. Spremanje je blokirano. Otvorite Import / Export za oporavak iz sigurnosne kopije.";
+        return;
+    }
+    startAutomaticBackupTimer();
     renderHome();
     renderSaveReminderState();
 }
