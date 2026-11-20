@@ -10,6 +10,14 @@ import {
     UTILITIES_CATEGORY
 } from "./expenseCategories.js";
 
+// Escape untrusted values before inserting them into HTML templates.
+// This changes presentation only; stored values remain untouched.
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+}
+
 function todayValue() {
     return new Date().toISOString().slice(0, 10);
 }
@@ -277,7 +285,7 @@ function renderShoppingListSection() {
             <div class="shopping-header">
                 <div>
                     <h2>Lista za kupovinu</h2>
-                    <p class="shopping-subtitle">Plan kupovine za projekat ${activeProject.name}</p>
+                    <p class="shopping-subtitle">Plan kupovine za projekat ${escapeHtml(activeProject.name)}</p>
                 </div>
                 <div class="shopping-header-actions">
                     <button id="openShoppingListBtn" type="button" class="secondaryBtn shopping-toggle-btn">Prikaži listu</button>
@@ -477,18 +485,18 @@ function renderShoppingListSection() {
 
         itemsRoot.innerHTML = visibleItems.map(item => {
             return `
-                <div class="shopping-item ${item.status === "purchased" ? "is-purchased" : ""}" data-item-id="${item.id}">
+                <div class="shopping-item ${item.status === "purchased" ? "is-purchased" : ""}" data-item-id="${escapeHtml(item.id)}">
                     <div class="shopping-item-top">
                         <div>
-                            <h3>${item.name}</h3>
-                            <div class="shopping-meta">${item.quantity ? `Količina: ${item.quantity}` : "Bez količine"}</div>
+                            <h3>${escapeHtml(item.name)}</h3>
+                            <div class="shopping-meta">${item.quantity ? `Količina: ${escapeHtml(item.quantity)}` : "Bez količine"}</div>
                         </div>
-                        <span class="shopping-status ${item.status}">${item.status === "purchased" ? "Kupljeno" : "Planirano"}</span>
+                        <span class="shopping-status ${item.status === "purchased" ? "purchased" : "planned"}">${item.status === "purchased" ? "Kupljeno" : "Planirano"}</span>
                     </div>
 
                     <div class="shopping-item-body">
-                        <div class="shopping-meta-row"><span>Napomena</span><strong>${item.note || "-"}</strong></div>
-                        <div class="shopping-meta-row"><span>Dimenzije</span><strong>${item.dimensions || "-"}</strong></div>
+                        <div class="shopping-meta-row"><span>Napomena</span><strong>${escapeHtml(item.note || "-")}</strong></div>
+                        <div class="shopping-meta-row"><span>Dimenzije</span><strong>${escapeHtml(item.dimensions || "-")}</strong></div>
                         <div class="shopping-meta-row"><span>Cijena/kom</span><strong>${item.unitPrice == null ? "Bez cijene" : item.unitPrice.toFixed(2) + " KM"}</strong></div>
                     </div>
 

@@ -1,3 +1,4 @@
+import { transactionsForPeriod } from "./periodFinance.js";
 import { data, DEFAULT_PROJECT_ID, OVERHEAD_PROJECT_ID } from "./main.js";
 import { createId, normalizeMoney } from "./utils.js";
 import { createBackup, getBackup, trimAutomaticBackups, trimBackupsForReason } from "./backup.js";
@@ -462,31 +463,98 @@ export function exportExcel() {
 // =====================
 // EXPORT EXCEL — pojedinačni mjesec
 // =====================
-export function exportMonthlyExcel(month, projectId = null) {
+export function exportMonthlyExcel(period, projectId = null) {
+    // xlsx-js-style se ucitava lokalno iz vendor/ (radi i offline).
+    if (!window.XLSX || !window.XLSX.utils) {
+        alert('Excel biblioteka nije dostupna. Provjeri vendor/xlsx.bundle.js.');
+        return;
+    }
+    const selected = transactionsForPeriod(data.transactions, period, projectId);
     const projectMap = new Map(data.projects.map(p => [p.id, p.name]));
-    const rows = [
-        ["Projekat", "Datum", "Opis", "Kategorija", "Iznos", "Tip", "Obrisano"]
-    ];
-
-    data.transactions
-        .filter(t => t.date.slice(0, 7) === month && (!projectId || t.projectId === projectId))
-        .forEach(t => {
-            rows.push([
-                projectMap.get(t.projectId) || "-",
-                t.date,
-                t.desc,
-                t.cat,
-                t.amount,
-                t.type,
-                t.deleted ? "DA" : "NE"
-            ]);
-        });
-
-    const ws = XLSX.utils.aoa_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, month);
-
-    XLSX.writeFile(wb, `A3Z_finansije_${month}.xlsx`);
+    const NAVY = '1E3656', BLUE = '3265C9', LIGHT = 'EAF1FB';
+    const GREEN = '16734B', RED = 'B8323B', WHITE = 'FFFFFF';
+    const moneyFmt = '#,##0.00 "KM"';
+    const income = list => list.filter(t => t.type === 'Prihod').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    const expense = list => list.filter(t => t.type === 'Trosak').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    const style = (bg, fg = NAVY, bold = false, size = 11) => ({
+        fill: { fgColor: { rgb: bg } },
+        font: { name: 'Aptos', sz: size, bold, color: { rgb: fg } },
+        alignment: { vertical: 'center', wrapText: false },
+        border: { bottom: { style: 'hair', color: { rgb: 'D9E3F0' } } }
+    });
+    const addSheet = (name, rows, widths, options = {}) => {
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        const headerRow = options.headerRow ?? 0;
+        const totalRows = new Set(options.totalRows || []);
+        const moneyCols = new Set(options.moneyCols || []);
+        ws['!cols'] = widths.map(wch => ({ wch }));
+        ws['!rows'] = rows.map((_, r) => ({ hpt: r === 0 && options.overview ? 32 : r === headerRow ? 27 : 22 }));
+        if (options.filter && rows.length > headerRow + 1) {
+            const last = options.filterEndRow ?? rows.length - 1;
+            ws['!autofilter'] = { ref: `A${headerRow + 1}:${XLSX.utils.encode_col(widths.length - 1)}${last + 1}` };
+        }
+        for (let r = 0; r < rows.length; r++) {
+            for (let c = 0; c < widths.length; c++) {
+                const cell = ws[XLSX.utils.encode_cell({ r, c })];
+                if (!cell) continue;
+                const isHeader = r === headerRow || (options.overview && r === 0);
+                const isTotal = totalRows.has(r);
+                const bg = isHeader ? NAVY : isTotal ? LIGHT : r % 2 ? 'F3F7FC' : WHITE;
+                let fg = isHeader ? WHITE : NAVY;
+                if (!isHeader && cell.t === 'n' && moneyCols.has(c)) {
+                    cell.z = moneyFmt;
+                    fg = cell.v < 0 ? RED : GREEN;
+                }
+                if (!isHeader && options.typeCol !== undefined && c === options.typeCol) {
+                    fg = cell.v === 'Prihod' ? GREEN : cell.v === 'Trosak' ? RED : NAVY;
+                }
+                cell.s = style(bg, fg, isHeader || isTotal || (options.overview && c === 0), isHeader ? 12 : 11);
+                if (cell.t === 'n') cell.s.alignment = { horizontal: 'right', vertical: 'center' };
+            }
+        }
+        XLSX.utils.book_append_sheet(wb, ws, name);
+    };
+    const overview = [['A3Z FINANCE — FINANSIJSKI IZVJEŠTAJ'], ['Period', period], ['Broj transakcija', selected.length],
+        ['Prihodi (KM)', income(selected)], ['Rashodi (KM)', expense(selected)], ['Saldo (KM)', income(selected) - expense(selected)],
+        [], ['Mjesec', 'Prihodi (KM)', 'Rashodi (KM)', 'Saldo (KM)', 'Transakcija']];
+    const months = period.length === 4 ? Array.from({ length: 12 }, (_, i) => `${period}-${String(i + 1).padStart(2, '0')}`) : [period];
+    for (const month of months) {
+        const list = selected.filter(t => t.date.slice(0, 7) === month);
+        overview.push([month, income(list), expense(list), income(list) - expense(list), list.length]);
+    }
+    addSheet('Pregled', overview, [37, 22, 22, 22, 18], { overview: true, headerRow: 7, moneyCols: [1,2,3], totalRows: [3,4,5] });
+    // Broj transakcija prikazujemo kao cijeli broj, bez valute
+    const pregledSheet = wb.Sheets['Pregled'];
+    pregledSheet['B3'].z = '0';
+    const headers = ['Projekat', 'Datum', 'Opis', 'Kategorija', 'Iznos (KM)', 'Tip'];
+    const sorted = [...selected].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const txRows = list => list.map(t => [projectMap.get(t.projectId) || (t.projectId === 'company-overhead' ? 'Fiksni troškovi firme' : '-'),
+        t.date, t.desc || '', t.cat || '', Number(t.amount) || 0, t.type]);
+    const widths = [37, 16, 47, 28, 20, 16];
+    addSheet('Transakcije', [headers, ...txRows(sorted)], widths, { filter: true, moneyCols: [4], typeCol: 5 });
+    const grouped = new Map();
+    for (const t of selected) {
+        const id = String(t.projectId || 'bez-projekta');
+        if (!grouped.has(id)) grouped.set(id, []);
+        grouped.get(id).push(t);
+    }
+    const used = new Set(['Pregled', 'Transakcije']);
+    for (const [id, list] of [...grouped].sort((a, b) => (projectMap.get(a[0]) || a[0]).localeCompare(projectMap.get(b[0]) || b[0]))) {
+        const title = id === 'company-overhead' ? 'Fiksni troškovi firme' : projectMap.get(id) || 'Nepoznat projekat';
+        let sheetName = title.replace(/[\\/?*\[\]:]/g, ' ').trim().slice(0, 31) || 'Projekat';
+        const base = sheetName; let suffix = 2;
+        while (used.has(sheetName)) { const ending = ` (${suffix++})`; sheetName = base.slice(0, 31 - ending.length) + ending; }
+        used.add(sheetName);
+        const projectRows = [headers, ...txRows([...list].sort((a, b) => String(a.date).localeCompare(String(b.date))))];
+        const end = projectRows.length - 1;
+        projectRows.push(['UKUPNO', '', '', 'Prihodi', income(list), '']);
+        projectRows.push(['', '', '', 'Rashodi', expense(list), '']);
+        projectRows.push(['', '', '', 'Saldo', income(list) - expense(list), '']);
+        addSheet(sheetName, projectRows, widths, { filter: true, filterEndRow: end, moneyCols: [4], typeCol: 5,
+            totalRows: [end + 1, end + 2, end + 3] });
+    }
+    XLSX.writeFile(wb, `A3Z_finansije_${period}.xlsx`);
 }
 
 // Cloud download: ista stroga provjera kao kod JSON importa, bez tihog odbacivanja zapisa.
