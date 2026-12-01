@@ -79,7 +79,7 @@ export function renderTransactionForm() {
             <h2>Dodaj transakciju</h2>
 
             <label>Datum</label>
-            <input type="date" id="dateInput" value="${today}">
+            <input type="text" id="dateInput" value="${today}">
 
             <label>Tip</label>
             <select id="typeInput">
@@ -149,7 +149,7 @@ export function renderTransactionList() {
         // CSS u style.css će koristiti ovu klasu (npr. tr.Prihod ili tr.Trosak)
         
         const dateTd = document.createElement("td");
-        dateTd.textContent = toText(t.date);
+        dateTd.textContent = window.a3zFormatDate(toText(t.date));
 
         const descTd = document.createElement("td");
         descTd.textContent = toText(t.desc);
@@ -202,7 +202,7 @@ export function renderTransactionList() {
                 const history=tx?.correctionHistory||[];
                 const text=history.length ? history.map((h,i)=>{
                     const p=h.previous;
-                    return `${i+1}. ${new Date(h.at).toLocaleString('bs-BA')}\n${p.desc||'—'} — ${Number(p.amount).toFixed(2)} KM (${p.date||'—'})`;
+                    return `${i+1}. ${new Date(h.at).toLocaleString('bs-BA')}\n${p.desc||'—'} — ${Number(p.amount).toFixed(2)} KM (${window.a3zFormatDate(p.date)||'—'})`;
                 }).join('\n\n') : 'Ranija vrijednost nije dostupna za ovaj stariji zapis.';
                 alert('Historija korekcija\n\n'+text);return;
             }

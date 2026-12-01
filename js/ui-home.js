@@ -749,7 +749,7 @@ export function renderHome() {
                         <h2>Brzi unos troška firme</h2>
 
                         <label>Datum</label>
-                        <input type="date" id="homeCompanyExpenseDate">
+                        <input type="text" id="homeCompanyExpenseDate">
 
                         <label>Kategorija</label>
                         <select id="homeCompanyExpenseCategory">

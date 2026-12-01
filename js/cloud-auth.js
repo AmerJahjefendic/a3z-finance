@@ -884,7 +884,10 @@ async function autoSyncTick() {
       return;
     }
     if (sameLocal && !sameCloud) {
-      if (localStorage.getItem('A3Z_finance') !== raw) throw new Error('Lokalni podaci su promijenjeni.');
+      // Recheck immediately before replacement: the cloud read above is asynchronous.
+      // A local edit or an opened editor must never be overwritten by an auto-download.
+      if (localStorage.getItem('A3Z_finance') !== raw || currentUserId !== uid)
+        throw new Error('Lokalni podaci ili korisnik su se promijenili; preuzimanje je odgođeno.');
       if (!safeToApplyCloud()) { autoStatus.textContent='Cloud promjena čeka: obrazac je otvoren. Unos nije prekinut.'; return; }
       await replaceLocalFromCloud(cloud); // creates protective IndexedDB backup
       setBase(uid,row.revision,cloud);

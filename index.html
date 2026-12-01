@@ -91,6 +91,7 @@
     <p id="a3zRecoveryStatus" role="status" aria-live="polite"></p>
   </form>
 </dialog>
+<script src="js/date-fields.js"></script>
 <script type="module" src="js/cloud-auth.js"></script>
 
 <!-- Excel export -->
@@ -101,8 +102,35 @@
 
 <!-- PWA Service Worker registracija -->
 <script>
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js");
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    const showUpdateNotice = () => {
+      let notice = document.getElementById("a3zUpdateNotice");
+      if (!notice) {
+        notice = document.createElement("div");
+        notice.id = "a3zUpdateNotice";
+        notice.setAttribute("role", "status");
+        notice.textContent = "Nova verzija je spremna. Sačuvaj izmjene, zatvori sve otvorene kartice A3Z Finance i ponovo otvori aplikaciju.";
+        document.body.appendChild(notice);
+      }
+      notice.hidden = false;
+    };
+    navigator.serviceWorker.register("sw.js").then(registration => {
+      const checkWaiting = () => {
+        if (registration.waiting && navigator.serviceWorker.controller) showUpdateNotice();
+      };
+      checkWaiting();
+      registration.addEventListener("updatefound", () => {
+        const worker = registration.installing;
+        worker?.addEventListener("statechange", () => {
+          if (worker.state === "installed") checkWaiting();
+        });
+      });
+      // Check on opening the app and when returning to it; never reload automatically.
+      registration.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) registration.update().catch(() => {});
+      });
+    }).catch(error => console.warn("PWA registracija nije uspjela:", error));
   }
 </script>
 

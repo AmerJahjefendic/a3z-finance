@@ -2,6 +2,12 @@ import { data } from "./main.js";
 import { exportMonthlyExcel } from "./storage.js";
 import { summarizePeriod } from "./periodFinance.js";
 
+function formatDateForDisplay(value) {
+    if (!value) return "-";
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    return match ? `${match[3]}.${match[2]}.${match[1]}` : String(value);
+}
+
 const formatKM = value => `${new Intl.NumberFormat("bs-BA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} KM`;
 
 const monthsFilterState = {
@@ -157,11 +163,11 @@ export function renderMonthsPage() {
         summary.innerHTML = `
             <div class="period-finance-count">Projekata s transakcijama: <strong>${byProject.size}</strong></div>
             <div class="period-finance-grid">
-                <div class="period-finance-stat"><span>Ukupni prihodi</span><strong>${formatKM(totalIncome)}</strong></div>
-                <div class="period-finance-stat"><span>Troškovi projekata</span><strong>${formatKM(projectExpenseTotal)}</strong></div>
-                <div class="period-finance-stat"><span>Troškovi firme</span><strong>${formatKM(companyExpenseTotal)}</strong></div>
-                <div class="period-finance-stat"><span>Ukupni rashodi</span><strong>${formatKM(totalExpense)}</strong></div>
-                <div class="period-finance-stat period-finance-net"><span>Saldo perioda</span><strong>${formatKM(periodNet)}</strong></div>
+                <div class="period-finance-stat"><span>Ukupni prihodi</span>&nbsp;<strong>${formatKM(totalIncome)}</strong></div>
+                <div class="period-finance-stat"><span>Troškovi projekata</span>&nbsp;<strong>${formatKM(projectExpenseTotal)}</strong></div>
+                <div class="period-finance-stat"><span>Troškovi firme</span>&nbsp;<strong>${formatKM(companyExpenseTotal)}</strong></div>
+                <div class="period-finance-stat"><span>Ukupni rashodi</span>&nbsp;<strong>${formatKM(totalExpense)}</strong></div>
+                <div class="period-finance-stat period-finance-net"><span>Saldo perioda</span>&nbsp;<strong>${formatKM(periodNet)}</strong></div>
             </div>
         `;
 
@@ -189,7 +195,7 @@ export function renderMonthsPage() {
                 const profit = sums.income - sums.expense;
 
                 const cells = [
-                    String(data.projects.find(p => p.id === projectId)?.takeoverDate || "").slice(0, 10),
+                    formatDateForDisplay(data.projects.find(p => p.id === projectId)?.takeoverDate),
                     projectMap.get(projectId) || "-",
                     `${formatKM(Number(projectPriceMap.get(projectId) || 0))}`,
                     sums.income > 0 ? `${formatKM(sums.income)}` : "-",

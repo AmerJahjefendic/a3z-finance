@@ -13,7 +13,7 @@ function formatDate(dateStr) {
     if (!dateStr) return "-";
     const [year, month, day] = String(dateStr).slice(0, 10).split("-");
     if (!year || !month || !day) return String(dateStr);
-    return `${day}.${month}.${year}.`;
+    return `${day}.${month}.${year}`;
 }
 
 function getCompanyExpenses() {
@@ -154,7 +154,7 @@ export function renderProjectsPage() {
                         <div class="a3z-project-field-grid">
                             <div class="a3z-project-field">
                                 <label for="projectTakeoverDateInput">Datum početka</label>
-                                <input type="date" id="projectTakeoverDateInput">
+                                <input type="text" id="projectTakeoverDateInput">
                             </div>
                             <div class="a3z-project-field">
                                 <label for="projectTotalInput">Ukupna cijena (KM)</label>
@@ -250,7 +250,7 @@ export function renderProjectsPage() {
                 <div class="quick-expense-grid">
                     <div>
                         <label>Datum</label>
-                        <input type="date" id="quickCompanyExpenseDate">
+                        <input type="text" id="quickCompanyExpenseDate">
                     </div>
 
                     <div>
@@ -349,7 +349,7 @@ export function renderProjectsPage() {
                 <label>Ime projekta / kupca</label>
                 <input type="text" id="editProjectName" placeholder="Odaberi projekat iz tabele">
 
-                <label>Datum početka</label><input type="date" id="editProjectStart">
+                <label>Datum početka</label><input type="text" id="editProjectStart">
                 <label>Rok izrade (kalendarskih dana)</label><input type="number" id="editProjectProductionDays" min="0" step="1" placeholder="Nije definisan">
                 <div id="editProjectPlannedEnd" style="margin:6px 0 12px;color:#64748b"></div>
                 <label>Ukupna cijena projekta (KM)</label>
@@ -375,7 +375,7 @@ export function renderProjectsPage() {
                 <input type="hidden" id="editCompanyExpenseId">
 
                 <label>Datum</label>
-                <input type="date" id="editCompanyExpenseDate">
+                <input type="text" id="editCompanyExpenseDate">
 
                 <label>Kategorija</label>
                 <select id="editCompanyExpenseCategory">
@@ -618,8 +618,52 @@ export function renderProjectsPage() {
             renderProjectsPage();
         });
 
+        const deleteBtn = document.createElement("button");
+        deleteBtn.className = "smallBtn delBtn";
+        deleteBtn.type = "button";
+        deleteBtn.textContent = "Obriši";
+        deleteBtn.title = "Dozvoljeno samo za projekte bez transakcija i stavki kupovine";
+        deleteBtn.addEventListener("click", () => {
+            // Provjera se radi nad AKTUELNIM podacima, ne nad ranije prikazanim redom.
+            const current = data.projects.find(p => String(p.id) === String(project.id));
+            if (!current || current.system || String(current.id) === String(OVERHEAD_PROJECT_ID)) {
+                alert("Ovaj projekat nije moguće obrisati.");
+                return;
+            }
+            // Čak i obrisane transakcije su istorijski finansijski zapisi.
+            if (data.transactions.some(t => String(t.projectId) === String(current.id))) {
+                alert("Projekat ima evidentirane transakcije i ne može se obrisati.");
+                return;
+            }
+            if ((data.shoppingList || []).some(item => String(item.projectId) === String(current.id))) {
+                alert("Projekat ima stavke liste kupovine. Prvo ih uklonite.");
+                return;
+            }
+            if (!window.confirm(`Trajno obrisati projekat „${current.name}“? Ova radnja se sinhronizuje s cloudom i ne može se poništiti bez backupa.`)) return;
+            const oldProjects = data.projects;
+            const oldActiveId = data.activeProjectId;
+            data.projects = data.projects.filter(p => String(p.id) !== String(current.id));
+            if (String(data.activeProjectId) === String(current.id)) {
+                const fallback = data.projects.find(p => !p.archived && !p.system);
+                data.activeProjectId = fallback ? fallback.id : null;
+            }
+            try {
+                saveToLocal();
+            } catch (error) {
+                data.projects = oldProjects;
+                data.activeProjectId = oldActiveId;
+                return;
+            }
+            renderProjectsPage();
+        });
+
         if (!project.archived) actionsGroup.append(openBtn, editBtn);
         actionsGroup.append(archiveBtn);
+        const canDeleteProject = !project.system
+            && String(project.id) !== String(OVERHEAD_PROJECT_ID)
+            && !(data.transactions || []).some(t => String(t.projectId) === String(project.id))
+            && !(data.shoppingList || []).some(item => String(item.projectId) === String(project.id));
+        if (canDeleteProject) actionsGroup.append(deleteBtn);
         actionsTd.append(actionsGroup);
         tr.appendChild(actionsTd);
         listContainer.appendChild(tr);

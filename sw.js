@@ -1,11 +1,11 @@
 // A3Z Finance – Faza 3.4.3: konzistentan offline app shell
-const CACHE_NAME = "a3z-finance-faza3-offline-v5";
+const CACHE_NAME = "a3z-finance-faza3-offline-v13";
 const CACHE_PREFIX = "a3z-finance-";
 const APP_SHELL = [
   "./", "./index.html", "./manifest.json", "./css/style.css",
   "./js/main.js", "./js/cloud-auth.js", "./js/projects.js",
   "./js/ui-home.js", "./js/ui.js", "./js/calc.js", "./js/months.js",
-  "./js/storage.js", "./js/periodFinance.js", "./js/utils.js",
+  "./js/storage.js", "./js/date-fields.js", "./js/periodFinance.js", "./js/utils.js",
   "./js/formHelpers.js", "./js/expenseCategories.js",
   "./js/merge-engine.mjs", "./vendor/xlsx.bundle.js",
   "./js/backup.js", "./js/transactions.js", "./js/importExport.js",
@@ -16,11 +16,14 @@ const INDEX_URL = new URL("./index.html", self.registration.scope).href;
 
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
+    // Never delete a cache that existed before this install attempt.
+    // It may still be serving the currently active offline application.
+    const cacheAlreadyExisted = (await caches.keys()).includes(CACHE_NAME);
     const cache = await caches.open(CACHE_NAME);
     try {
       await cache.addAll(APP_SHELL);
     } catch (error) {
-      await caches.delete(CACHE_NAME);
+      if (!cacheAlreadyExisted) await caches.delete(CACHE_NAME);
       throw error;
     }
   })());

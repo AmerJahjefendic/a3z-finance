@@ -221,6 +221,16 @@ function parseFinanceData(rawText) {
     return { projects, activeProjectId, transactions, shoppingList };
 }
 
+// Reject impossible calendar dates instead of silently normalizing them.
+function isValidCalendarDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+    const daysInMonth = [31, (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) ? 29 : 28,
+        31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day <= daysInMonth[month - 1];
+}
+
 // Validate before normalization, which can otherwise discard malformed financial records.
 function validateImport(raw) {
     const input = JSON.parse(raw);
@@ -248,22 +258,46 @@ function validateImport(raw) {
     input.projects.forEach((p, i) => {
         if (typeof p.name !== 'string' || !p.name.trim()) throw new Error(`Projekat ${i + 1}: neispravan naziv.`);
         for (const key of ['totalPrice', 'advance']) {
-            if (p[key] != null && (!Number.isFinite(Number(p[key])) || Number(p[key]) < 0)) {
-                throw new Error(`Projekat ${i + 1}: neispravan iznos.`);
+            // Empty/missing values remain compatible with older backups, but
+            // malformed non-empty amounts must never be silently turned into 0.
+            if (p[key] != null && p[key] !== '' &&
+                (typeof p[key] === 'boolean' || !Number.isFinite(Number(p[key])) || Number(p[key]) < 0)) {
+                throw new Error(`Projekat ${i + 1}: neispravan iznos (${key}).`);
             }
+        }
+        for (const key of ['takeoverDate', 'completedAt']) {
+            if (p[key] != null && p[key] !== '' && !isValidCalendarDate(p[key])) {
+                throw new Error(`Projekat ${i + 1}: neispravan datum (${key}).`);
+            }
+        }
+        if (p.productionDays != null && p.productionDays !== '' &&
+            (!Number.isSafeInteger(Number(p.productionDays)) || Number(p.productionDays) <= 0)) {
+            throw new Error(`Projekat ${i + 1}: neispravan rok izrade.`);
         }
     });
     input.transactions.forEach((t, i) => {
         if (!ids.has(String(t.projectId))) throw new Error(`Transakcija ${i + 1}: nepoznat projekat.`);
         if (!Number.isFinite(Number(t.amount)) || Number(t.amount) <= 0 ||
             !['Prihod', 'Trosak'].includes(t.type) ||
-            typeof t.date !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(t.date)) {
+            !isValidCalendarDate(t.date)) {
             throw new Error(`Transakcija ${i + 1}: neispravan iznos, tip ili datum.`);
         }
     });
     (input.shoppingList || []).forEach((item, i) => {
         if (!ids.has(String(item.projectId)) || typeof item.name !== 'string' || !item.name.trim()) {
             throw new Error(`Stavka kupovine ${i + 1}: neispravni podaci.`);
+        }
+        if (item.unitPrice != null &&
+            (typeof item.unitPrice !== 'number' || !Number.isFinite(item.unitPrice) || item.unitPrice < 0)) {
+            throw new Error(`Stavka kupovine ${i + 1}: neispravna cijena po komadu.`);
+        }
+        if (item.status != null && !['planned', 'purchased'].includes(item.status)) {
+            throw new Error(`Stavka kupovine ${i + 1}: neispravan status.`);
+        }
+        if (item.convertedExpenseId != null &&
+            !input.transactions.some(t => String(t.id) === String(item.convertedExpenseId) &&
+                String(t.projectId) === String(item.projectId) && t.type === 'Trosak')) {
+            throw new Error(`Stavka kupovine ${i + 1}: povezani trosak ne postoji u istom projektu.`);
         }
     });
     return parseFinanceData(raw);
@@ -347,18 +381,27 @@ export function resetFileHandle() {
 // EXPORT JSON (SAVE AS)
 // =====================
 export async function exportJSON(jsonData = data) {
+    // Snapshot is captured before the asynchronous file picker opens. Edits made
+    // while the dialog is open must remain marked as not yet exported.
+    const snapshot = JSON.stringify(jsonData, null, 2);
+    const markExportedIfCurrent = () => {
+        if (JSON.stringify(data, null, 2) === snapshot) setUnsavedExportChanges(false);
+    };
     try {
-        // Fallback za Firefox/Safari
         if (!window.showSaveFilePicker) {
-            const blob = new Blob([JSON.stringify(jsonData, null, 2)], { type: "application/json" });
+            const blob = new Blob([snapshot], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
+            a.href = url;
             a.download = "A3Z_finance.json";
+            document.body.appendChild(a);
             a.click();
+            a.remove();
+            // A browser download cannot be verified as persisted on disk.
+            // Keep the reminder active instead of incorrectly marking it saved.
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
             return;
         }
-
-        // Ako nije izabran fajl
         if (!fileHandle) {
             fileHandle = await window.showSaveFilePicker({
                 suggestedName: "A3Z_finance.json",
@@ -368,18 +411,15 @@ export async function exportJSON(jsonData = data) {
                 }]
             });
         }
-
         const writable = await fileHandle.createWritable();
-        await writable.write(JSON.stringify(jsonData, null, 2));
+        await writable.write(snapshot);
         await writable.close();
-
-        setUnsavedExportChanges(false);
-
+        markExportedIfCurrent();
         alert("JSON uspješno sačuvan!");
-    }
-    catch (err) {
+    } catch (err) {
+        if (err?.name === 'AbortError') return; // User cancelled the file picker.
         console.error(err);
-        alert("Greška pri snimanju JSON fajla.");
+        alert("Greška pri snimanju JSON fajla: " + (err?.message || 'Nepoznata greška'));
     }
 }
 
