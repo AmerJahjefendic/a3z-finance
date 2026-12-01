@@ -1,6 +1,6 @@
 import { recalc } from "./calc.js";
 import { renderTransactionForm, renderTransactionList } from "./ui.js";
-import { addProject, data, getActiveProject, setActiveProject } from "./main.js";
+import { data, getActiveProject, setActiveProject } from "./main.js";
 import { saveToLocal } from "./storage.js";
 import { createId, normalizeMoney } from "./utils.js";
 import { preventWheelValueChange, syncExpenseInputGroup } from "./formHelpers.js";
@@ -9,6 +9,14 @@ import {
     isAutoDescriptionCategory,
     UTILITIES_CATEGORY
 } from "./expenseCategories.js";
+
+// Escape untrusted values before inserting them into HTML templates.
+// This changes presentation only; stored values remain untouched.
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+}
 
 function todayValue() {
     return new Date().toISOString().slice(0, 10);
@@ -249,6 +257,18 @@ function fillShoppingItemForm(item) {
 
 function renderShoppingListSection() {
     const activeProject = getActiveProject();
+    const deadlineEl = document.getElementById('homeDeadlineStatus');
+    if (deadlineEl && activeProject) {
+        const start = activeProject.takeoverDate;
+        const duration = activeProject.productionDays;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(start || '') && duration !== null && duration !== undefined && duration !== '' && Number.isInteger(Number(duration)) && Number(duration)>=0) {
+            const due = new Date(`${start}T12:00:00`); due.setDate(due.getDate()+Number(duration));
+            const today = new Date(); today.setHours(12,0,0,0);
+            const left = Math.round((due-today)/86400000);
+            const end = `${String(due.getDate()).padStart(2,'0')}.${String(due.getMonth()+1).padStart(2,'0')}.${due.getFullYear()}.`;
+            deadlineEl.textContent = `${left<0?'🔴 Kasni '+(-left)+' dana':left<=7?'🟡 Još '+left+' dana':'🟢 Još '+left+' dana'} · Planirani završetak: ${end}`;
+        }
+    }
     const root = document.getElementById("shoppingListSection");
     if (!root) return;
 
@@ -265,7 +285,7 @@ function renderShoppingListSection() {
             <div class="shopping-header">
                 <div>
                     <h2>Lista za kupovinu</h2>
-                    <p class="shopping-subtitle">Plan kupovine za projekat ${activeProject.name}</p>
+                    <p class="shopping-subtitle">Plan kupovine za projekat ${escapeHtml(activeProject.name)}</p>
                 </div>
                 <div class="shopping-header-actions">
                     <button id="openShoppingListBtn" type="button" class="secondaryBtn shopping-toggle-btn">Prikaži listu</button>
@@ -273,19 +293,10 @@ function renderShoppingListSection() {
                 </div>
             </div>
 
-            <div class="shopping-summary-grid">
-                <div class="shopping-stat">
-                    <span>Ukupno stavki</span>
-                    <strong>${summary.total}</strong>
-                </div>
-                <div class="shopping-stat">
-                    <span>Kupljeno</span>
-                    <strong>${summary.purchased}</strong>
-                </div>
-                <div class="shopping-stat">
-                    <span>Preostalo</span>
-                    <strong>${summary.planned}</strong>
-                </div>
+            <div class="home-shopping-inline" aria-label="Sažetak liste za kupovinu">
+                <span>Ukupno: <strong>${summary.total}</strong></span>
+                <span>Kupljeno: <strong>${summary.purchased}</strong></span>
+                <span>Preostalo: <strong>${summary.planned}</strong></span>
             </div>
         </div>
 
@@ -454,7 +465,7 @@ function renderShoppingListSection() {
 
     function renderShoppingSummary() {
         const summary = getShoppingSummary(getActiveProjectShoppingItems());
-        const values = root.querySelectorAll(".shopping-stat strong");
+        const values = root.querySelectorAll(".home-shopping-inline strong");
         [summary.total, summary.purchased, summary.planned].forEach((value, i) => {
             if (values[i]) values[i].textContent = value;
         });
@@ -474,18 +485,18 @@ function renderShoppingListSection() {
 
         itemsRoot.innerHTML = visibleItems.map(item => {
             return `
-                <div class="shopping-item ${item.status === "purchased" ? "is-purchased" : ""}" data-item-id="${item.id}">
+                <div class="shopping-item ${item.status === "purchased" ? "is-purchased" : ""}" data-item-id="${escapeHtml(item.id)}">
                     <div class="shopping-item-top">
                         <div>
-                            <h3>${item.name}</h3>
-                            <div class="shopping-meta">${item.quantity ? `Količina: ${item.quantity}` : "Bez količine"}</div>
+                            <h3>${escapeHtml(item.name)}</h3>
+                            <div class="shopping-meta">${item.quantity ? `Količina: ${escapeHtml(item.quantity)}` : "Bez količine"}</div>
                         </div>
-                        <span class="shopping-status ${item.status}">${item.status === "purchased" ? "Kupljeno" : "Planirano"}</span>
+                        <span class="shopping-status ${item.status === "purchased" ? "purchased" : "planned"}">${item.status === "purchased" ? "Kupljeno" : "Planirano"}</span>
                     </div>
 
                     <div class="shopping-item-body">
-                        <div class="shopping-meta-row"><span>Napomena</span><strong>${item.note || "-"}</strong></div>
-                        <div class="shopping-meta-row"><span>Dimenzije</span><strong>${item.dimensions || "-"}</strong></div>
+                        <div class="shopping-meta-row"><span>Napomena</span><strong>${escapeHtml(item.note || "-")}</strong></div>
+                        <div class="shopping-meta-row"><span>Dimenzije</span><strong>${escapeHtml(item.dimensions || "-")}</strong></div>
                         <div class="shopping-meta-row"><span>Cijena/kom</span><strong>${item.unitPrice == null ? "Bez cijene" : item.unitPrice.toFixed(2) + " KM"}</strong></div>
                     </div>
 
@@ -661,12 +672,12 @@ export function renderHome() {
     const monthLabel = `${String(now.getMonth() + 1).padStart(2, "0")}.${now.getFullYear()}`;
 
     root.innerHTML = `
-        <h2>Finansijski pregled</h2>
+        <h2 class="home-main-title">Finansijski pregled</h2>
 
-        <div class="card">
+        <div class="card home-month-card">
             <h2>Poslovanje tekućeg mjeseca (${monthLabel})</h2>
 
-            <div class="dashboard-grid">
+            <div class="dashboard-grid home-month-grid">
                 <div class="card summary-card income-bg">
                     <h3>Prihod</h3>
                     <p>Ukupno:</p>
@@ -693,43 +704,25 @@ export function renderHome() {
             </div>
         </div>
 
-        <div class="card">
-            <label>Aktivni projekat</label>
-            <select id="projectSelect"></select>
-            <div class="shopping-header-actions" style="margin-top:8px; justify-content:flex-end;">
-                <button id="openTransactionPopupBtn" type="button" class="shopping-toggle-btn">Dodaj transakciju</button>
+        <div class="card home-active-card">
+            <label for="projectSelect">Aktivni projekat</label>
+            <div class="home-project-controls">
+                <select id="projectSelect"></select>
+                <button id="openTransactionPopupBtn" type="button" class="shopping-toggle-btn">+ Dodaj transakciju</button>
             </div>
         </div>
 
-        <div class="card">
-            <button id="toggleNewProjectBtn" type="button">Novi projekat</button>
-
-            <div id="newProjectPanel" style="display:none; margin-top:12px;">
-                <label>Ime projekta / kupca</label>
-                <input type="text" id="projectNameInput" placeholder="npr. Kuhinja - Porodica Hodzic">
-
-                <label>Datum preuzimanja projekta</label>
-                <input type="date" id="projectTakeoverDateInput">
-
-                <label>Ukupna cijena projekta (KM)</label>
-                <input type="number" id="projectTotalInput" min="0" step="0.01" placeholder="0.00">
-
-                <label>Predujam (KM)</label>
-                <input type="number" id="projectAdvanceInput" min="0" step="0.01" placeholder="0.00">
-
-                <button id="saveProjectBtn">Kreiraj projekat</button>
+        <div class="card home-project-summary">
+            <h2>Sažetak aktivnog projekta <span id="activeProjectName" class="home-project-name">-</span></h2>
+            <div class="home-project-stats">
+                <div class="home-stat"><span>Vrijednost projekta</span><strong><span id="projectTotalPrice">0</span> KM</strong></div>
+                <div class="home-stat"><span>Predujam (avans)</span><strong><span id="projectAdvance">0</span> KM</strong></div>
+                <div class="home-stat"><span>Primljeno od kupca</span><strong><span id="projectIncomeAmount">0</span> KM</strong></div>
+                <div class="home-stat"><span>Troškovi</span><strong><span id="projectExpenseAmount">0</span> KM</strong></div>
+                <div class="home-stat"><span>Trenutna zarada</span><strong><span id="projectProfitAmount">0</span> KM</strong></div>
+                <div class="home-stat"><span>Preostalo za naplatu</span><strong><span id="projectRemaining">0</span> KM</strong></div>
             </div>
-        </div>
-
-        <div class="card">
-            <h2>Sažetak aktivnog projekta</h2>
-            <p>Projekat: <b id="activeProjectName">-</b></p>
-            <p>Datum preuzimanja: <b><span id="projectTakeoverDate">-</span></b></p>
-            <p>Ukupna cijena: <b><span id="projectTotalPrice">0</span> KM</b></p>
-            <p>Predujam: <b><span id="projectAdvance">0</span> KM</b></p>
-            <p>Zarada po projektu: <b><span id="projectProfitAmount">0</span> KM</b></p>
-            <p>Troškovi projekta: <b><span id="projectExpenseAmount">0</span> KM</b></p>
-            <p>Preostalo za naplatu: <b><span id="projectRemaining">0</span> KM</b></p>
+            <div class="home-project-meta">Datum početka: <strong id="projectTakeoverDate">-</strong> <span class="home-deadline-placeholder">Rok izrade: <strong id="homeDeadlineStatus">Nije definisan</strong></span></div>
         </div>
 
         <div id="shoppingListSection"></div>
@@ -756,7 +749,7 @@ export function renderHome() {
                         <h2>Brzi unos troška firme</h2>
 
                         <label>Datum</label>
-                        <input type="date" id="homeCompanyExpenseDate">
+                        <input type="text" id="homeCompanyExpenseDate">
 
                         <label>Kategorija</label>
                         <select id="homeCompanyExpenseCategory">
@@ -835,79 +828,6 @@ export function renderHome() {
 
     projectSelect.addEventListener("change", () => {
         setActiveProject(projectSelect.value);
-        saveToLocal();
-        renderHome();
-    });
-
-    const toggleNewProjectBtn = document.getElementById("toggleNewProjectBtn");
-    const newProjectPanel = document.getElementById("newProjectPanel");
-    const projectTakeoverDateInput = document.getElementById("projectTakeoverDateInput");
-    const projectTotalInputEl = document.getElementById("projectTotalInput");
-    const projectAdvanceInputEl = document.getElementById("projectAdvanceInput");
-    if (projectTakeoverDateInput) {
-        projectTakeoverDateInput.value = new Date().toISOString().slice(0, 10);
-    }
-    preventWheelValueChange(projectTotalInputEl);
-    preventWheelValueChange(projectAdvanceInputEl);
-
-    toggleNewProjectBtn.addEventListener("click", () => {
-        const isOpen = newProjectPanel.style.display === "block";
-        newProjectPanel.style.display = isOpen ? "none" : "block";
-    });
-
-    document.getElementById("saveProjectBtn").addEventListener("click", () => {
-        const nameInput = document.getElementById("projectNameInput");
-        const takeoverDateInput = document.getElementById("projectTakeoverDateInput");
-        const totalInput = document.getElementById("projectTotalInput");
-        const advanceInput = document.getElementById("projectAdvanceInput");
-
-        const name = nameInput.value.trim();
-        const takeoverDate = takeoverDateInput.value;
-        const totalPrice = normalizeMoney(totalInput.value || 0);
-        const advance = normalizeMoney(advanceInput.value || 0);
-
-        [nameInput, takeoverDateInput, totalInput, advanceInput].forEach(el => el.classList.remove("invalid"));
-
-        let isValid = true;
-        if (!name) {
-            nameInput.classList.add("invalid");
-            isValid = false;
-        }
-        if (!takeoverDate) {
-            takeoverDateInput.classList.add("invalid");
-            isValid = false;
-        }
-        if (!Number.isFinite(totalPrice) || totalPrice < 0) {
-            totalInput.classList.add("invalid");
-            isValid = false;
-        }
-        if (!Number.isFinite(advance) || advance < 0) {
-            advanceInput.classList.add("invalid");
-            isValid = false;
-        }
-
-        if (!isValid) {
-            alert("Unesite ispravne podatke projekta.");
-            return;
-        }
-
-        const project = addProject({ name, totalPrice, advance, takeoverDate });
-
-        if (advance > 0) {
-            data.transactions.push({
-                id: Date.now(),
-                projectId: project.id,
-                date: new Date().toISOString().slice(0, 10),
-                type: "Prihod",
-                desc: `Predujam - ${project.name}`,
-                amount: advance,
-                cat: "-",
-                who: "Firma",
-                source: "advance",
-                deleted: false
-            });
-        }
-
         saveToLocal();
         renderHome();
     });

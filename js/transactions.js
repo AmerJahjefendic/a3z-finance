@@ -97,45 +97,32 @@ export function saveTransaction() {
         return;
     }
 
-    // CASE 1: EDIT → ARCHIVE OLD + ADD NEW VERSION
+    // Editing preserves the transaction identity so three-way merge can
+    // recognize concurrent edits of the same financial record.
     if (editOriginalId !== null) {
-        const old = data.transactions.find(x => x.id == editOriginalId);
-
-        if (old) {
-            // Arhiviraj staru verziju
-            old.deleted = true;
-            old.edited = true;
+        const old = data.transactions.find(x => String(x.id) === String(editOriginalId) && !x.deleted);
+        if (!old) {
+            alert("Trošak/prihod za uređivanje više nije dostupan. Promjene nisu spremljene.");
+            return;
         }
-
-        // Dodaj potpuno novi zapis
+        // Keep the active ID; archive the previous value inside the record.
+        // History is not a transaction and is never included in totals.
+        const previous = {projectId:old.projectId, date:old.date, type:old.type,
+            desc:old.desc, amount:old.amount, cat:old.cat, who:old.who,
+            deleted:Boolean(old.deleted)};
+        const next = {projectId, date, type, desc, amount, cat, who};
+        const changed = Object.keys(next).some(k => String(previous[k]) !== String(next[k]));
+        if (changed) {
+            if (!Array.isArray(old.correctionHistory)) old.correctionHistory = [];
+            old.correctionHistory.push({id:crypto.randomUUID(),at:new Date().toISOString(),previous});
+            Object.assign(old, next, {edited:true});
+        }
+        editOriginalId = null;
+    } else {
+        // A timestamp is not unique when separate devices work offline.
         data.transactions.push({
-            id: Date.now(),
-            projectId,
-            date,
-            type,
-            desc,
-            amount,
-            cat,
-            who,
-            deleted: false,
-            editedFrom: editOriginalId
-        });
-
-        editOriginalId = null; // reset
-    }
-
-    // CASE 2: NEW ENTRY
-    else {
-        data.transactions.push({
-            id: Date.now(),
-            projectId,
-            date,
-            type,
-            desc,
-            amount,
-            cat,
-            who,
-            deleted: false
+            id: crypto.randomUUID(),
+            projectId, date, type, desc, amount, cat, who, deleted: false
         });
     }
 
@@ -143,6 +130,8 @@ export function saveTransaction() {
     renderTransactionList();
     recalc();
     resetForm();
+    const popup = document.getElementById("transactionFormPopup");
+    if (popup) popup.style.display = "none";
 }
 
 

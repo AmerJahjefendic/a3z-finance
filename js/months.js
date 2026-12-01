@@ -1,5 +1,14 @@
 import { data } from "./main.js";
 import { exportMonthlyExcel } from "./storage.js";
+import { summarizePeriod } from "./periodFinance.js";
+
+function formatDateForDisplay(value) {
+    if (!value) return "-";
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    return match ? `${match[3]}.${match[2]}.${match[1]}` : String(value);
+}
+
+const formatKM = value => `${new Intl.NumberFormat("bs-BA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} KM`;
 
 const monthsFilterState = {
     year: String(new Date().getFullYear()),
@@ -48,8 +57,6 @@ function getMonthLabel(monthKey) {
 
 export function renderMonthsPage() {
     const root = document.getElementById("months");
-    const activeTransactions = data.transactions.filter(t => !t.deleted);
-    const userProjects = data.projects.filter(p => !p.system);
     const projectMap = new Map(data.projects.map(p => [p.id, p.name]));
     const projectPriceMap = new Map(data.projects.map(p => [p.id, Number(p.totalPrice || 0)]));
 
@@ -78,7 +85,7 @@ export function renderMonthsPage() {
 
             <button id="exportMonthExcel" style="margin-top:8px;">Export Excel za period</button>
 
-            <div id="monthSummary" style="margin-top:15px;"></div>
+            <div id="monthSummary" class="period-finance-summary"></div>
 
             <div id="mTable" style="margin-top:20px;"></div>
         </div>
@@ -126,10 +133,10 @@ export function renderMonthsPage() {
     });
 
     document.getElementById("exportMonthExcel").onclick = () => {
-        const exportMonth = monthsFilterState.month === "all"
-            ? `${monthsFilterState.year}-01`
+        const period = monthsFilterState.month === "all"
+            ? monthsFilterState.year
             : `${monthsFilterState.year}-${monthsFilterState.month}`;
-        exportMonthlyExcel(exportMonth, null);
+        exportMonthlyExcel(period, null);
     };
 
     loadPeriodTable();
@@ -143,56 +150,25 @@ export function renderMonthsPage() {
 
         table.innerHTML = "";
 
-        const periodTransactions = activeTransactions.filter(t => {
-            const txYear = String(t.date || "").slice(0, 4);
-            const txMonth = String(t.date || "").slice(5, 7);
-            return txYear === selectedYear && (selectedMonth === "all" || txMonth === selectedMonth);
-        });
-
-        const monthProjects = userProjects.filter(project => {
-            const projectYear = String(project.takeoverDate || "").slice(0, 4);
-            const projectMonth = String(project.takeoverDate || "").slice(5, 7);
-            return projectYear === selectedYear && (selectedMonth === "all" || projectMonth === selectedMonth);
-        });
-
-        const periodCompanyExpenses = periodTransactions.filter(t => t.projectId === "company-overhead" && t.type === "Trosak");
-        const companyExpenseTotal = periodCompanyExpenses.reduce((sum, t) => sum + Number(t.amount || 0), 0);
-
-        const byProject = new Map();
-        monthProjects.forEach(project => {
-            byProject.set(project.id, { income: 0, expense: 0, takeoverDate: project.takeoverDate || `${selectedYear}-${selectedMonth === "all" ? "01" : selectedMonth}-01` });
-        });
-
-        activeTransactions
-            .filter(t => byProject.has(t.projectId))
-            .forEach(t => {
-                const sums = byProject.get(t.projectId);
-                if (t.type === "Prihod") sums.income += Number(t.amount || 0);
-                if (t.type === "Trosak") sums.expense += Number(t.amount || 0);
-            });
-
-        const totals = [...byProject.values()].reduce((acc, sums) => {
-            acc.income += sums.income;
-            acc.expense += sums.expense;
-            return acc;
-        }, { income: 0, expense: 0 });
-
-        const totalIncome = totals.income;
-        const projectExpenseTotal = totals.expense;
-        const totalExpense = projectExpenseTotal + companyExpenseTotal;
-        const periodNet = totalIncome - totalExpense;
+        const period = selectedMonth === "all" ? selectedYear : `${selectedYear}-${selectedMonth}`;
+        const { byProject, income: totalIncome, projectExpense: projectExpenseTotal,
+            companyExpense: companyExpenseTotal, companyIncome: companyIncomeTotal,
+            expense: totalExpense, net: periodNet } =
+            summarizePeriod(data.transactions, data.projects, period);
 
         periodLabel.textContent = selectedMonth === "all"
             ? `Prikaz perioda: cijela ${selectedYear}. godina`
             : `Prikaz perioda: ${getMonthLabel(selectedMonth)} ${selectedYear}.`;
 
         summary.innerHTML = `
-            <p><b>Projekata preuzetih u periodu:</b> ${monthProjects.length}</p>
-            <p><b>Ukupni prihodi:</b> ${totalIncome.toFixed(2)} KM</p>
-            <p><b>Troškovi projekata:</b> ${projectExpenseTotal.toFixed(2)} KM</p>
-            <p><b>Troškovi firme:</b> ${companyExpenseTotal.toFixed(2)} KM</p>
-            <p><b>Ukupni rashodi:</b> ${totalExpense.toFixed(2)} KM</p>
-            <p><b>Saldo perioda:</b> ${periodNet.toFixed(2)} KM</p>
+            <div class="period-finance-count">Projekata s transakcijama: <strong>${byProject.size}</strong></div>
+            <div class="period-finance-grid">
+                <div class="period-finance-stat"><span>Ukupni prihodi</span>&nbsp;<strong>${formatKM(totalIncome)}</strong></div>
+                <div class="period-finance-stat"><span>Troškovi projekata</span>&nbsp;<strong>${formatKM(projectExpenseTotal)}</strong></div>
+                <div class="period-finance-stat"><span>Troškovi firme</span>&nbsp;<strong>${formatKM(companyExpenseTotal)}</strong></div>
+                <div class="period-finance-stat"><span>Ukupni rashodi</span>&nbsp;<strong>${formatKM(totalExpense)}</strong></div>
+                <div class="period-finance-stat period-finance-net"><span>Saldo perioda</span>&nbsp;<strong>${formatKM(periodNet)}</strong></div>
+            </div>
         `;
 
         const tableEl = document.createElement("table");
@@ -200,7 +176,7 @@ export function renderMonthsPage() {
 
         const thead = document.createElement("thead");
         const headRow = document.createElement("tr");
-        ["Datum preuzimanja", "Projekat", "Ugovorena cijena", "Prihod", "Rashod", "Dobit"].forEach(label => {
+        ["Datum preuzimanja", "Projekat", "Ugovorena cijena", "Prihod u periodu", "Rashod u periodu", "Saldo u periodu"].forEach(label => {
             const th = document.createElement("th");
             th.textContent = label;
             headRow.appendChild(th);
@@ -219,12 +195,12 @@ export function renderMonthsPage() {
                 const profit = sums.income - sums.expense;
 
                 const cells = [
-                    String(sums.takeoverDate || "").slice(0, 10),
+                    formatDateForDisplay(data.projects.find(p => p.id === projectId)?.takeoverDate),
                     projectMap.get(projectId) || "-",
-                    `${Number(projectPriceMap.get(projectId) || 0).toFixed(2)} KM`,
-                    sums.income > 0 ? `${sums.income.toFixed(2)} KM` : "-",
-                    sums.expense > 0 ? `${sums.expense.toFixed(2)} KM` : "-",
-                    `${profit.toFixed(2)} KM`
+                    `${formatKM(Number(projectPriceMap.get(projectId) || 0))}`,
+                    sums.income > 0 ? `${formatKM(sums.income)}` : "-",
+                    sums.expense > 0 ? `${formatKM(sums.expense)}` : "-",
+                    `${formatKM(profit)}`
                 ];
 
                 cells.forEach(value => {
@@ -236,16 +212,16 @@ export function renderMonthsPage() {
                 tbody.appendChild(tr);
             });
 
-        if (companyExpenseTotal > 0 || monthProjects.length === 0) {
+        if (companyExpenseTotal !== 0 || companyIncomeTotal !== 0 || byProject.size === 0) {
             const companyRow = document.createElement("tr");
-            const companyProfit = -companyExpenseTotal;
+            const companyProfit = companyIncomeTotal - companyExpenseTotal;
             const companyCells = [
                 "-",
                 "Troškovi firme",
                 "-",
-                "-",
-                companyExpenseTotal > 0 ? `${companyExpenseTotal.toFixed(2)} KM` : "-",
-                `${companyProfit.toFixed(2)} KM`
+                companyIncomeTotal !== 0 ? `${formatKM(companyIncomeTotal)}` : "-",
+                companyExpenseTotal > 0 ? `${formatKM(companyExpenseTotal)}` : "-",
+                `${formatKM(companyProfit)}`
             ];
 
             companyCells.forEach(value => {

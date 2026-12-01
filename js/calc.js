@@ -7,6 +7,12 @@ function getCurrentLocalMonthKey() {
     return `${year}-${month}`;
 }
 
+function formatDateForDisplay(value) {
+    if (!value) return "-";
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    return match ? `${match[3]}.${match[2]}.${match[1]}` : String(value);
+}
+
 export function recalc() {
     let monthlyProjectExpense = 0;
     let monthlyOverheadExpense = 0;
@@ -67,10 +73,13 @@ export function recalc() {
     if (activeProjectNameEl) activeProjectNameEl.innerText = activeProject?.name || "-";
 
     const projectTakeoverDateEl = document.getElementById("projectTakeoverDate");
-    if (projectTakeoverDateEl) projectTakeoverDateEl.innerText = activeProject?.takeoverDate || "-";
+    if (projectTakeoverDateEl) projectTakeoverDateEl.innerText = formatDateForDisplay(activeProject?.takeoverDate);
 
     const projectTotalPriceEl = document.getElementById("projectTotalPrice");
     if (projectTotalPriceEl) projectTotalPriceEl.innerText = totalPrice.toFixed(2);
+
+    const projectIncomeAmountEl = document.getElementById("projectIncomeAmount");
+    if (projectIncomeAmountEl) projectIncomeAmountEl.innerText = projectIncome.toFixed(2);
 
     const projectAdvanceEl = document.getElementById("projectAdvance");
     if (projectAdvanceEl) projectAdvanceEl.innerText = advance.toFixed(2);

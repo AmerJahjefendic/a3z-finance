@@ -1,0 +1,11 @@
+
+/* Faza 3.4.2 — čitljiv finansijski sažetak */
+.period-finance-summary { margin: 18px 0 22px; }
+.period-finance-count { margin-bottom: 12px; color: #475569; font-size: .95rem; }
+.period-finance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.period-finance-stat { background: #f4f7fc; border: 1px solid #e1e7f1; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 7px; }
+.period-finance-stat span { color: #53647a; font-size: .88rem; }
+.period-finance-stat strong { color: #20385b; font-size: 1.25rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.period-finance-net { background: #e9f2ff; border-color: #a8c8f5; }
+.period-finance-net strong { color: #174a91; }
+@media(max-width: 520px) { .period-finance-grid { grid-template-columns: 1fr 1fr; gap: 8px; } .period-finance-stat { padding: 11px; } .period-finance-stat strong { font-size: 1rem; white-space: normal; } }

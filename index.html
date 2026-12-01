@@ -22,6 +22,7 @@
 <header>
   <img src="images/logo.png" alt="A3Z Finance Logo" class="logo">
   <h1>A3Z Finance 2.2</h1>
+  <button id="a3zAuthOpen" type="button" class="auth-header-btn">Cloud: nije prijavljen</button>
   <button id="saveChangesBtn" type="button" class="header-save-btn">Sačuvaj izmjene</button>
 </header>
 
@@ -38,16 +39,98 @@
 <div id="projects" class="page"></div>
 <div id="importExport" class="page"></div>
 
+<!-- Supabase prijava i kontrolisano prvo slanje podataka -->
+<dialog id="a3zAuthDialog" class="auth-dialog" aria-labelledby="a3zAuthTitle">
+  <form id="a3zAuthForm" class="auth-form">
+    <div class="auth-heading"><h2 id="a3zAuthTitle">A3Z Cloud</h2><button type="button" id="a3zAuthClose" aria-label="Zatvori prozor" title="Zatvori">×</button></div>
+    <p id="a3zCloudLoginHint">Prijavi se za automatsku sinhronizaciju podataka između uređaja.</p>
+    <p id="a3zCloudIdentity" class="cloud-identity" hidden></p>
+    <label for="a3zAuthEmail">E-mail</label><input id="a3zAuthEmail" type="email" autocomplete="username" required />
+    <label for="a3zAuthPassword">Lozinka</label><input id="a3zAuthPassword" type="password" autocomplete="current-password" required minlength="6" />
+    <div class="auth-actions"><button id="a3zAuthLogin" type="submit">Prijavi se</button></div>
+    <div id="a3zCloudHealth" class="cloud-health" role="status" aria-live="polite" hidden>Provjeravam sinhronizaciju…</div>
+    <button id="a3zCloudDownload" type="button" hidden>Pregledaj i vrati podatke iz clouda</button>
+    <button id="a3zCloudUpload" type="button" hidden>Pošalji trenutno lokalno stanje u cloud (prvi put)</button>
+    <details id="a3zCloudAdvanced" class="cloud-advanced" hidden>
+      <summary>Napredne opcije</summary>
+      <div class="cloud-advanced-content">
+        <button id="a3zChangePasswordOpen" type="button" hidden>Promijeni lozinku</button>
+        <button id="a3zCloudSync" type="button" hidden>Ručna sinhronizacija</button>
+        <button id="a3zAuthLogout" type="button" hidden>Odjavi se</button>
+      </div>
+    </details>
+    <div class="cloud-internal-controls" hidden aria-hidden="true">
+      <button id="a3zCloudPreview" type="button" hidden>Pregled spajanja (bez izmjena)</button>
+      <p id="a3zCloudPreviewStatus" role="status"></p>
+      <label id="a3zCloudAutoLabel" hidden><input type="checkbox" id="a3zCloudAutoToggle" checked /> Automatska sinhronizacija</label>
+      <p id="a3zCloudAutoStatus" role="status"></p>
+      <p id="a3zCloudSyncStatus" role="status"></p>
+    </div>
+    <p id="a3zCloudDownloadStatus" role="status" aria-live="polite"></p>
+    <p id="a3zCloudUploadStatus" role="status" aria-live="polite"></p>
+    <p id="a3zAuthStatus" role="status" aria-live="polite"></p>
+  </form>
+  <form id="a3zChangePasswordForm" class="auth-form" hidden>
+    <h3>Promjena lozinke</h3>
+    <p>Promjena preko postojeće prijave. Ne mijenja finansijske podatke.</p>
+    <label for="a3zChangePasswordNew">Nova lozinka</label>
+    <input id="a3zChangePasswordNew" type="password" autocomplete="new-password" minlength="8" required />
+    <label for="a3zChangePasswordConfirm">Potvrdi novu lozinku</label>
+    <input id="a3zChangePasswordConfirm" type="password" autocomplete="new-password" minlength="8" required />
+    <div class="auth-actions"><button id="a3zChangePasswordSave" type="submit">Sačuvaj novu lozinku</button><button id="a3zChangePasswordCancel" type="button">Odustani</button></div>
+    <p id="a3zChangePasswordStatus" role="status" aria-live="polite"></p>
+  </form>
+  <form id="a3zRecoveryForm" class="auth-form" hidden>
+    <h3>Postavi novu lozinku</h3>
+    <p>Ovaj obrazac radi samo nakon potvrđenog Supabase recovery linka.</p>
+    <label for="a3zRecoveryPassword">Nova lozinka</label>
+    <input id="a3zRecoveryPassword" type="password" autocomplete="new-password" minlength="8" required />
+    <label for="a3zRecoveryConfirm">Potvrdi novu lozinku</label>
+    <input id="a3zRecoveryConfirm" type="password" autocomplete="new-password" minlength="8" required />
+    <button id="a3zRecoverySubmit" type="submit">Sačuvaj novu lozinku</button>
+    <p id="a3zRecoveryStatus" role="status" aria-live="polite"></p>
+  </form>
+</dialog>
+<script src="js/date-fields.js"></script>
+<script type="module" src="js/cloud-auth.js"></script>
+
 <!-- Excel export -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="vendor/xlsx.bundle.js"></script>
 
 <!-- Main JS Module -->
 <script type="module" src="js/main.js"></script>
 
 <!-- PWA Service Worker registracija -->
 <script>
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js");
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    const showUpdateNotice = () => {
+      let notice = document.getElementById("a3zUpdateNotice");
+      if (!notice) {
+        notice = document.createElement("div");
+        notice.id = "a3zUpdateNotice";
+        notice.setAttribute("role", "status");
+        notice.textContent = "Nova verzija je spremna. Sačuvaj izmjene, zatvori sve otvorene kartice A3Z Finance i ponovo otvori aplikaciju.";
+        document.body.appendChild(notice);
+      }
+      notice.hidden = false;
+    };
+    navigator.serviceWorker.register("sw.js").then(registration => {
+      const checkWaiting = () => {
+        if (registration.waiting && navigator.serviceWorker.controller) showUpdateNotice();
+      };
+      checkWaiting();
+      registration.addEventListener("updatefound", () => {
+        const worker = registration.installing;
+        worker?.addEventListener("statechange", () => {
+          if (worker.state === "installed") checkWaiting();
+        });
+      });
+      // Check on opening the app and when returning to it; never reload automatically.
+      registration.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) registration.update().catch(() => {});
+      });
+    }).catch(error => console.warn("PWA registracija nije uspjela:", error));
   }
 </script>
 
