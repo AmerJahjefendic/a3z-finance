@@ -1,5 +1,5 @@
-// A3Z Finance – Faza 3.4.3: konzistentan offline app shell
-const CACHE_NAME = "a3z-finance-faza3-offline-v13";
+// A3Z Finance â€“ Faza 3.4.3: konzistentan offline app shell
+const CACHE_NAME = "a3z-finance-faza3-offline-v14";
 const CACHE_PREFIX = "a3z-finance-";
 const APP_SHELL = [
   "./", "./index.html", "./manifest.json", "./css/style.css",
@@ -37,7 +37,7 @@ self.addEventListener("activate", event => {
       .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
       .map(key => caches.delete(key)));
   })());
-  // Bez clients.claim(): već otvorene stranice ne mijenjaju kontroler usred rada.
+  // Bez clients.claim(): veÄ‡ otvorene stranice ne mijenjaju kontroler usred rada.
 });
 
 self.addEventListener("fetch", event => {
